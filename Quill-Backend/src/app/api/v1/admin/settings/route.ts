@@ -1,0 +1,153 @@
+import { desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { getDb } from "@/db";
+import { siteSettings, user } from "@/db/schema";
+import { apiError, apiSuccess } from "@/lib/api-response";
+import { logAuditEvent } from "@/lib/audit";
+import { getAuth } from "@/lib/auth";
+import { requireStaffApiSession } from "@/lib/auth-guards";
+import { revalidatePublicContent } from "@/services/cache";
+import { getSiteSettings } from "@/services/taxonomy.service";
+import { ContentServiceError } from "@/types/service";
+
+const settingsUpdateSchema = z.object({
+  siteName: z.string().trim().min(1).max(60),
+  tagline: z.string().trim().min(3).max(160),
+  heroHeadline: z.string().trim().min(10).max(240),
+  heroSubheadline: z.string().trim().min(10).max(400),
+  announcementText: z.string().trim().max(240),
+  announcementHref: z.string().trim().max(240),
+  contactEmail: z.string().trim().email(),
+});
+
+const createStaffSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  email: z.string().trim().email(),
+  password: z.string().min(8, "Password must be at least 8 characters"),
+  role: z.enum(["admin", "editor"]).default("editor"),
+});
+
+export async function GET(request: Request) {
+  try {
+    const staff = await requireStaffApiSession(request);
+    const settings = await getSiteSettings();
+    const staffUsers =
+      staff.user.role === "admin"
+        ? await getDb()
+            .select({
+              id: user.id,
+              name: user.name,
+              email: user.email,
+              role: user.role,
+              createdAt: user.createdAt,
+            })
+            .from(user)
+            .orderBy(desc(user.createdAt))
+        : [];
+
+    return apiSuccess({ settings, staffUsers, currentRole: staff.user.role });
+  } catch (err) {
+    return apiError(err);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const staff = await requireStaffApiSession(request, "admin");
+    const body = await request.json();
+    const parsed = settingsUpdateSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new ContentServiceError(
+        "VALIDATION_ERROR",
+        parsed.error.issues[0]?.message || "Invalid settings values."
+      );
+    }
+
+    await getDb()
+      .insert(siteSettings)
+      .values({
+        key: "general",
+        value: parsed.data,
+      })
+      .onConflictDoUpdate({
+        target: siteSettings.key,
+        set: { value: parsed.data },
+      });
+
+    await logAuditEvent({
+      actorUserId: staff.user.id,
+      action: "settings.update",
+      entityType: "site_settings",
+      entityId: "general",
+    });
+
+    revalidatePublicContent();
+    return apiSuccess(parsed.data);
+  } catch (err) {
+    return apiError(err);
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const staff = await requireStaffApiSession(request, "admin");
+    const body = await request.json();
+    const parsed = createStaffSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new ContentServiceError(
+        "VALIDATION_ERROR",
+        parsed.error.issues[0]?.message || "Invalid staff account payload."
+      );
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const existing = await getDb()
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.email, email))
+      .limit(1);
+
+    if (existing.length > 0) {
+      throw new ContentServiceError(
+        "CONFLICT",
+        "A staff account with this email already exists."
+      );
+    }
+
+    const created = await getAuth().api.createUser({
+      body: {
+        email,
+        password: parsed.data.password,
+        name: parsed.data.name,
+        role: parsed.data.role === "admin" ? "admin" : "user",
+      },
+    });
+
+    if (parsed.data.role !== "admin") {
+      await getDb()
+        .update(user)
+        .set({ role: parsed.data.role })
+        .where(eq(user.id, created.user.id));
+    }
+
+    await logAuditEvent({
+      actorUserId: staff.user.id,
+      action: "staff.create",
+      entityType: "user",
+      entityId: created.user.id,
+      details: { email, role: parsed.data.role },
+    });
+
+    return apiSuccess(
+      {
+        id: created.user.id,
+        email: created.user.email,
+        name: created.user.name,
+        role: parsed.data.role,
+      },
+      201
+    );
+  } catch (err) {
+    return apiError(err);
+  }
+}

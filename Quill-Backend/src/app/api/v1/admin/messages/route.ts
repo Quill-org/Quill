@@ -1,0 +1,55 @@
+import { desc, eq } from "drizzle-orm";
+import { getDb } from "@/db";
+import { contactMessages } from "@/db/schema";
+import { apiError, apiSuccess } from "@/lib/api-response";
+import { logAuditEvent } from "@/lib/audit";
+import { requireStaffApiSession } from "@/lib/auth-guards";
+import { ContentServiceError } from "@/types/service";
+
+export async function GET(request: Request) {
+  try {
+    await requireStaffApiSession(request);
+    const rows = await getDb()
+      .select()
+      .from(contactMessages)
+      .orderBy(desc(contactMessages.createdAt))
+      .limit(100);
+    return apiSuccess(rows);
+  } catch (err) {
+    return apiError(err);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const staff = await requireStaffApiSession(request);
+    const body = (await request.json()) as { id?: string; status?: string };
+    if (
+      !body.id ||
+      !body.status ||
+      !["new", "read", "resolved"].includes(body.status)
+    ) {
+      throw new ContentServiceError(
+        "VALIDATION_ERROR",
+        "Valid message id and status are required."
+      );
+    }
+
+    await getDb()
+      .update(contactMessages)
+      .set({ status: body.status })
+      .where(eq(contactMessages.id, body.id));
+
+    await logAuditEvent({
+      actorUserId: staff.user.id,
+      action: "contact.status_update",
+      entityType: "contact_message",
+      entityId: body.id,
+      details: { status: body.status },
+    });
+
+    return apiSuccess({ updated: true });
+  } catch (err) {
+    return apiError(err);
+  }
+}
