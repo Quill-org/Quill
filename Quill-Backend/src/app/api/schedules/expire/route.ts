@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, lt, lte } from "drizzle-orm";
+import { and, eq, isNotNull, lt, lte } from "drizzle-orm";
 import { metric } from "@vercel/functions";
 import { handleSchedule } from "@vercel/schedules";
 import { getDb } from "@/db";
@@ -32,7 +32,7 @@ export const POST = handleSchedule(async (metadata) => {
     })
     .where(
       and(
-        inArray(contents.status, ["draft", "review"]),
+        eq(contents.status, "approved"),
         isNotNull(contents.scheduledFor),
         lte(contents.scheduledFor, now)
       )

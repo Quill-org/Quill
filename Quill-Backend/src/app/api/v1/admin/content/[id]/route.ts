@@ -15,7 +15,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    await requireStaffApiSession(request);
+    await requireStaffApiSession(request, "admin");
     const { id } = await context.params;
     const db = getDb();
     const rows = await db
@@ -47,7 +47,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const staff = await requireStaffApiSession(request);
+    const staff = await requireStaffApiSession(request, "admin");
     const { id } = await context.params;
     const body = await request.json();
     const parsed = contentInputSchema.partial().safeParse(body);
@@ -74,6 +74,16 @@ export async function PATCH(
     const nextSlug = input.slug ? slugify(input.slug) : current.slug;
 
     const nextStatus = input.status ?? current.status;
+    if (
+      input.status === "published" &&
+      current.status !== "approved" &&
+      current.status !== "published"
+    ) {
+      throw new ContentServiceError(
+        "CONFLICT",
+        "Only approved content can be published through editorial workflow."
+      );
+    }
     let nextPublishedAt = current.publishedAt;
     if (input.publishedAt !== undefined) {
       nextPublishedAt = input.publishedAt ? new Date(input.publishedAt) : null;
@@ -182,7 +192,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const staff = await requireStaffApiSession(request);
+    const staff = await requireStaffApiSession(request, "admin");
     const { id } = await context.params;
     const db = getDb();
     const existing = await db

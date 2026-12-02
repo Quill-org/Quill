@@ -5,8 +5,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { PRIMARY_NAV_LINKS } from "@/data/navigation";
+import { isAuthorizedEditorialRole } from "@/lib/editorial";
 import { useAuth } from "./AuthProvider";
 import { QuillLogo } from "./QuillLogo";
+import { isAuthorizedWriterRole } from "./writer/WriterGuard";
 
 interface MobileNavigationProps {
   isOpen: boolean;
@@ -118,10 +120,28 @@ export function MobileNavigation({
                 <span className="font-medium text-[#111827]">{user.name}</span>
               </p>
               <div className="flex flex-wrap gap-3">
+                {isAuthorizedEditorialRole(user.role) && (
+                  <Link
+                    href="/editorial"
+                    onClick={onClose}
+                    className="inline-flex items-center border border-[#2563EB] bg-[#2563EB] px-4 py-2 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#111827] hover:border-[#111827] transition-colors"
+                  >
+                    Editorial Desk
+                  </Link>
+                )}
+                {isAuthorizedWriterRole(user.role) && (
+                  <Link
+                    href="/writer"
+                    onClick={onClose}
+                    className="inline-flex items-center border border-[#111827] bg-[#111827] px-4 py-2 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#2563EB] hover:border-[#2563EB] transition-colors"
+                  >
+                    Writer Desk
+                  </Link>
+                )}
                 <Link
                   href="/account"
                   onClick={onClose}
-                  className="inline-flex items-center border border-[#111827] bg-[#111827] px-4 py-2 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#2563EB] hover:border-[#2563EB] transition-colors"
+                  className="inline-flex items-center border border-[#E5E7EB] bg-[#FFFFFF] px-4 py-2 text-[13px] font-medium text-[#111827] hover:border-[#111827] transition-colors"
                 >
                   Account Settings
                 </Link>

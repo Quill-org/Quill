@@ -60,10 +60,12 @@ export interface ArticleSource {
 }
 
 export interface Article {
+  id?: string;
   slug: string;
   title: string;
   excerpt: string;
   contentType: ContentType;
+  engagementType?: "article" | "news" | "guide" | "discover";
   placements: ContentPlacement[];
   category: string;
   topics: string[];
@@ -86,6 +88,7 @@ export interface Article {
 }
 
 export interface Opportunity {
+  id?: string;
   slug: string;
   title: string;
   organization: string;

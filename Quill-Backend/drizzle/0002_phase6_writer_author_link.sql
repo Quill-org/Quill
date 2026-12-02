@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "authors_user_id_uniq" ON "authors" USING btree ("user_id") WHERE "authors"."user_id" IS NOT NULL;

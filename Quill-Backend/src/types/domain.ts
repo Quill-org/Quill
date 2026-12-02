@@ -1,6 +1,18 @@
 export type ContentType = "article" | "news" | "guide" | "discover";
 
-export type ContentStatus = "draft" | "review" | "published" | "archived";
+export const CONTENT_WORKFLOW_STATUSES = [
+  "draft",
+  "submitted",
+  "in_review",
+  "revision_requested",
+  "approved",
+  "published",
+  "archived",
+] as const;
+
+export type ContentWorkflowStatus = (typeof CONTENT_WORKFLOW_STATUSES)[number];
+
+export type ContentStatus = ContentWorkflowStatus | "review";
 
 export type ContentPlacement =
   | "hero"

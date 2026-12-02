@@ -10,6 +10,8 @@ import {
   MapPin,
 } from "lucide-react";
 import { LoadingState } from "@/components/AsyncFeedback";
+import { ContentEngagementActions } from "@/components/engagement/ContentEngagementActions";
+import { ReportContentSection } from "@/components/engagement/ReportContentSection";
 import { MarkdownArticle } from "@/components/MarkdownArticle";
 import { OpportunityErrorState } from "@/components/OpportunityErrorState";
 import { toSafeOpportunityErrorMessage } from "@/lib/api";
@@ -116,6 +118,19 @@ async function OpportunityDetailContent({ slug }: { slug: string }) {
         <p className="mt-4 text-[17px] leading-[1.65] text-[#6B7280]">
           {opportunity.summary}
         </p>
+
+        <ContentEngagementActions
+          target={{
+            contentType: "opportunity",
+            contentId: opportunity.id ?? opportunity.slug,
+            slug: opportunity.slug,
+            title: opportunity.title,
+            summary: opportunity.summary,
+            opportunityType: opportunity.type.toLowerCase(),
+            providerName: opportunity.organization,
+          }}
+          variant="detail"
+        />
       </header>
 
       <div className="mt-8 grid grid-cols-1 gap-4 border border-[#E5E7EB] bg-[#FFFFFF] p-5 sm:p-6 sm:grid-cols-3">
@@ -230,6 +245,12 @@ async function OpportunityDetailContent({ slug }: { slug: string }) {
           </div>
         </aside>
       </div>
+
+      <ReportContentSection
+        contentType="opportunity"
+        contentId={opportunity.id ?? opportunity.slug}
+        contentTitle={opportunity.title}
+      />
     </>
   );
 }

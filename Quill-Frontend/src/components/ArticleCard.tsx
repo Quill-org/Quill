@@ -2,6 +2,20 @@ import Image from "next/image";
 import Link from "next/link";
 import { toIsoDateString } from "@/lib/date";
 import { Article } from "@/types/content";
+import type { EngagementTargetMeta } from "@/types/engagement";
+import { ContentEngagementActions } from "./engagement/ContentEngagementActions";
+
+function toArticleTargetMeta(article: Article): EngagementTargetMeta {
+  return {
+    contentType: article.engagementType ?? article.contentType,
+    contentId: article.id ?? article.slug,
+    slug: article.slug,
+    title: article.title,
+    summary: article.excerpt,
+    category: article.category,
+    region: article.region ?? null,
+  };
+}
 
 interface ArticleCardProps {
   article: Article;
@@ -12,6 +26,8 @@ export function ArticleCard({
   article,
   variant = "editorial",
 }: ArticleCardProps) {
+  const targetMeta = toArticleTargetMeta(article);
+
   if (variant === "lead") {
     return (
       <article className="group flex flex-col">
@@ -67,6 +83,7 @@ export function ArticleCard({
             <span aria-hidden="true">&middot;</span>
             <span>{article.readingTime}</span>
           </div>
+          <ContentEngagementActions target={targetMeta} variant="compact" />
         </div>
       </article>
     );
@@ -152,6 +169,7 @@ export function ArticleCard({
           <span aria-hidden="true">&middot;</span>
           <span>{article.readingTime}</span>
         </div>
+        <ContentEngagementActions target={targetMeta} variant="compact" />
       </article>
     );
   }
@@ -204,6 +222,7 @@ export function ArticleCard({
           <span aria-hidden="true">&middot;</span>
           <span>{article.readingTime}</span>
         </div>
+        <ContentEngagementActions target={targetMeta} variant="compact" />
       </div>
     </article>
   );

@@ -8,6 +8,27 @@
       "when": 1796147857996,
       "tag": "0000_initial_stabilized_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796208616212,
+      "tag": "0001_phase5_reader_engagement",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796209784306,
+      "tag": "0002_phase6_writer_author_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796211551713,
+      "tag": "0003_phase7_editorial_workflow",
+      "breakpoints": true
     }
   ]
 }

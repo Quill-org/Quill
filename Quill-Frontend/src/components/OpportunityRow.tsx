@@ -2,6 +2,20 @@ import Link from "next/link";
 import { ArrowUpRight, Calendar, MapPin } from "lucide-react";
 import { toIsoDateString } from "@/lib/date";
 import { Opportunity } from "@/types/content";
+import type { EngagementTargetMeta } from "@/types/engagement";
+import { ContentEngagementActions } from "./engagement/ContentEngagementActions";
+
+function toOpportunityTargetMeta(opportunity: Opportunity): EngagementTargetMeta {
+  return {
+    contentType: "opportunity",
+    contentId: opportunity.id ?? opportunity.slug,
+    slug: opportunity.slug,
+    title: opportunity.title,
+    summary: opportunity.summary,
+    opportunityType: opportunity.type.toLowerCase(),
+    providerName: opportunity.organization,
+  };
+}
 
 interface OpportunityRowProps {
   opportunity: Opportunity;
@@ -16,6 +30,7 @@ export function OpportunityRow({
 }: OpportunityRowProps) {
   const HeadingTag = headingLevel;
   const deadlineIso = toIsoDateString(opportunity.deadline);
+  const targetMeta = toOpportunityTargetMeta(opportunity);
 
   if (variant === "detailed") {
     return (
@@ -71,6 +86,7 @@ export function OpportunityRow({
               <span>Read full brief</span>
               <ArrowUpRight className="h-3.5 w-3.5" />
             </Link>
+            <ContentEngagementActions target={targetMeta} variant="compact" />
           </div>
         </div>
       </article>
@@ -120,6 +136,7 @@ export function OpportunityRow({
           <span>View details</span>
           <ArrowUpRight className="h-3.5 w-3.5 text-[#6B7280] group-hover:text-[#2563EB] transition-colors" />
         </Link>
+        <ContentEngagementActions target={targetMeta} variant="compact" />
       </div>
     </article>
   );

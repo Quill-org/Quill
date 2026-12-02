@@ -19,6 +19,7 @@ import { isApiError } from "@/lib/api";
 import type { AccountProfileData, AccountSessionItem } from "@/types/auth";
 import { ErrorState, LoadingState } from "../AsyncFeedback";
 import { useAuth } from "../AuthProvider";
+import { AccountSavedContentSection } from "../engagement/AccountSavedContentSection";
 
 function formatDisplayDate(raw: string | undefined): string {
   if (!raw) return "—";
@@ -537,6 +538,9 @@ export function AccountDashboard() {
           </div>
         )}
       </section>
+
+      {/* Saved Bookmarks & Favorites */}
+      <AccountSavedContentSection />
 
       {/* Profile Settings */}
       <section

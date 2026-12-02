@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { toIsoDateString } from "@/lib/date";
 import { Article } from "@/types/content";
+import { ContentEngagementActions } from "./engagement/ContentEngagementActions";
 
 interface FeaturedArticleProps {
   article: Article | null;
@@ -63,6 +64,18 @@ export function FeaturedArticle({ article }: FeaturedArticleProps) {
                 <span>Read article</span>
                 <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
               </Link>
+              <ContentEngagementActions
+                target={{
+                  contentType: article.engagementType ?? article.contentType,
+                  contentId: article.id ?? article.slug,
+                  slug: article.slug,
+                  title: article.title,
+                  summary: article.excerpt,
+                  category: article.category,
+                  region: article.region ?? null,
+                }}
+                variant="compact"
+              />
             </div>
           </div>
         </div>

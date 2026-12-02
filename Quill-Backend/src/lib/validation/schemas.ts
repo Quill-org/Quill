@@ -82,7 +82,18 @@ export const contentInputSchema = z.object({
     )
     .default([]),
   tagIds: z.array(z.string().trim()).default([]),
-  status: z.enum(["draft", "review", "published", "archived"]).default("draft"),
+  status: z
+    .enum([
+      "draft",
+      "submitted",
+      "in_review",
+      "revision_requested",
+      "approved",
+      "review",
+      "published",
+      "archived",
+    ])
+    .default("draft"),
   publishedAt: z.string().datetime().optional().nullable(),
   scheduledFor: z.string().datetime().optional().nullable(),
   seoTitle: z.string().trim().max(160).optional().nullable(),

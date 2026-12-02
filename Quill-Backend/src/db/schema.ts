@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   pgTable,
   text,
@@ -7,6 +8,8 @@ import {
   jsonb,
   primaryKey,
   index,
+  uniqueIndex,
+  check,
 } from "drizzle-orm/pg-core";
 import { user, session, account, verification } from "./auth-schema";
 
@@ -24,7 +27,12 @@ export const authors = pgTable(
     userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("authors_user_id_idx").on(table.userId)]
+  (table) => [
+    index("authors_user_id_idx").on(table.userId),
+    uniqueIndex("authors_user_id_uniq")
+      .on(table.userId)
+      .where(sql`${table.userId} IS NOT NULL`),
+  ]
 );
 
 export const categories = pgTable("categories", {
@@ -70,7 +78,7 @@ export const contents = pgTable(
     topics: jsonb("topics").$type<string[]>().default([]).notNull(),
     placements: jsonb("placements").$type<string[]>().default([]).notNull(),
     readingTimeMinutes: integer("reading_time_minutes").default(4).notNull(),
-    status: text("status").default("draft").notNull(), // draft | review | published | archived
+    status: text("status").default("draft").notNull(), // draft | submitted | in_review | revision_requested | approved | published | archived
     publishedAt: timestamp("published_at", { withTimezone: true }),
     scheduledFor: timestamp("scheduled_for", { withTimezone: true }),
     seoTitle: text("seo_title"),
@@ -328,4 +336,196 @@ export const rateLimits = pgTable(
     resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
   },
   (table) => [index("rate_limits_reset_at_idx").on(table.resetAt)]
+);
+
+export const bookmarks = pgTable(
+  "bookmarks",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    contentType: text("content_type").notNull(), // article | news | guide | discover | opportunity
+    contentId: text("content_id").references(() => contents.id, {
+      onDelete: "cascade",
+    }),
+    opportunityId: text("opportunity_id").references(() => opportunities.id, {
+      onDelete: "cascade",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("bookmarks_user_content_uniq")
+      .on(table.userId, table.contentId)
+      .where(sql`${table.contentId} IS NOT NULL`),
+    uniqueIndex("bookmarks_user_opportunity_uniq")
+      .on(table.userId, table.opportunityId)
+      .where(sql`${table.opportunityId} IS NOT NULL`),
+    index("bookmarks_user_created_idx").on(table.userId, table.createdAt),
+    index("bookmarks_user_type_created_idx").on(
+      table.userId,
+      table.contentType,
+      table.createdAt
+    ),
+    index("bookmarks_content_id_idx").on(table.contentId),
+    index("bookmarks_opportunity_id_idx").on(table.opportunityId),
+    check(
+      "bookmarks_target_xor_chk",
+      sql`((${table.contentId} IS NOT NULL AND ${table.opportunityId} IS NULL) OR (${table.contentId} IS NULL AND ${table.opportunityId} IS NOT NULL))`
+    ),
+  ]
+);
+
+export const favorites = pgTable(
+  "favorites",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    contentType: text("content_type").notNull(), // article | news | guide | discover | opportunity
+    contentId: text("content_id").references(() => contents.id, {
+      onDelete: "cascade",
+    }),
+    opportunityId: text("opportunity_id").references(() => opportunities.id, {
+      onDelete: "cascade",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("favorites_user_content_uniq")
+      .on(table.userId, table.contentId)
+      .where(sql`${table.contentId} IS NOT NULL`),
+    uniqueIndex("favorites_user_opportunity_uniq")
+      .on(table.userId, table.opportunityId)
+      .where(sql`${table.opportunityId} IS NOT NULL`),
+    index("favorites_user_created_idx").on(table.userId, table.createdAt),
+    index("favorites_user_type_created_idx").on(
+      table.userId,
+      table.contentType,
+      table.createdAt
+    ),
+    index("favorites_content_id_idx").on(table.contentId),
+    index("favorites_opportunity_id_idx").on(table.opportunityId),
+    check(
+      "favorites_target_xor_chk",
+      sql`((${table.contentId} IS NOT NULL AND ${table.opportunityId} IS NULL) OR (${table.contentId} IS NULL AND ${table.opportunityId} IS NOT NULL))`
+    ),
+  ]
+);
+
+export const contentReports = pgTable(
+  "content_reports",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    contentType: text("content_type").notNull(), // article | news | guide | discover | opportunity
+    contentId: text("content_id").references(() => contents.id, {
+      onDelete: "cascade",
+    }),
+    opportunityId: text("opportunity_id").references(() => opportunities.id, {
+      onDelete: "cascade",
+    }),
+    contentSlug: text("content_slug").notNull(),
+    reason: text("reason").notNull(), // inaccurate_information | outdated_content | spam_or_misleading | inappropriate_content | broken_link_or_resource | other
+    explanation: text("explanation"),
+    status: text("status").default("pending").notNull(), // pending | reviewed | resolved | dismissed
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("content_reports_user_content_pending_uniq")
+      .on(table.userId, table.contentId)
+      .where(sql`${table.contentId} IS NOT NULL AND ${table.status} = 'pending'`),
+    uniqueIndex("content_reports_user_opportunity_pending_uniq")
+      .on(table.userId, table.opportunityId)
+      .where(
+        sql`${table.opportunityId} IS NOT NULL AND ${table.status} = 'pending'`
+      ),
+    index("content_reports_user_created_idx").on(table.userId, table.createdAt),
+    index("content_reports_status_created_idx").on(
+      table.status,
+      table.createdAt
+    ),
+    index("content_reports_content_id_idx").on(table.contentId),
+    index("content_reports_opportunity_id_idx").on(table.opportunityId),
+    check(
+      "content_reports_target_xor_chk",
+      sql`((${table.contentId} IS NOT NULL AND ${table.opportunityId} IS NULL) OR (${table.contentId} IS NULL AND ${table.opportunityId} IS NOT NULL))`
+    ),
+  ]
+);
+
+export const editorialReviews = pgTable(
+  "editorial_reviews",
+  {
+    id: text("id").primaryKey(),
+    contentId: text("content_id")
+      .notNull()
+      .references(() => contents.id, { onDelete: "cascade" }),
+    roundNumber: integer("round_number").notNull(),
+    writerUserId: text("writer_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    reviewerUserId: text("reviewer_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    approvedByUserId: text("approved_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    publishedByUserId: text("published_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    status: text("status").notNull(), // submitted | in_review | revision_requested | approved | published | archived
+    writerNote: text("writer_note"),
+    feedback: text("feedback"),
+    internalNotes: text("internal_notes"),
+    submittedAt: timestamp("submitted_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    reviewStartedAt: timestamp("review_started_at", { withTimezone: true }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("editorial_reviews_content_round_uniq").on(
+      table.contentId,
+      table.roundNumber
+    ),
+    index("editorial_reviews_content_created_idx").on(
+      table.contentId,
+      table.createdAt
+    ),
+    index("editorial_reviews_status_updated_idx").on(
+      table.status,
+      table.updatedAt
+    ),
+    index("editorial_reviews_reviewer_status_idx").on(
+      table.reviewerUserId,
+      table.status
+    ),
+    index("editorial_reviews_writer_status_idx").on(
+      table.writerUserId,
+      table.status
+    ),
+    check("editorial_reviews_round_positive_chk", sql`${table.roundNumber} >= 1`),
+    check(
+      "editorial_reviews_status_chk",
+      sql`${table.status} IN ('submitted', 'in_review', 'revision_requested', 'approved', 'published', 'archived')`
+    ),
+  ]
 );

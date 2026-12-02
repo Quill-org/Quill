@@ -7,6 +7,8 @@ import { ArrowLeft } from "lucide-react";
 import { ArticleCard } from "@/components/ArticleCard";
 import { ArticleErrorState } from "@/components/ArticleErrorState";
 import { LoadingState } from "@/components/AsyncFeedback";
+import { ContentEngagementActions } from "@/components/engagement/ContentEngagementActions";
+import { ReportContentSection } from "@/components/engagement/ReportContentSection";
 import { JsonLd } from "@/components/JsonLd";
 import { MarkdownArticle } from "@/components/MarkdownArticle";
 import { toSafeArticleErrorMessage } from "@/lib/api";
@@ -218,6 +220,19 @@ async function ArticleDetailContent({ slug }: { slug: string }) {
               <span>{article.readingTime}</span>
             </div>
           </div>
+
+          <ContentEngagementActions
+            target={{
+              contentType: article.engagementType ?? article.contentType,
+              contentId: article.id ?? article.slug,
+              slug: article.slug,
+              title: article.title,
+              summary: article.excerpt,
+              category: article.category,
+              region: article.region ?? null,
+            }}
+            variant="detail"
+          />
         </header>
 
         {article.image && (
@@ -349,6 +364,12 @@ async function ArticleDetailContent({ slug }: { slug: string }) {
             </ol>
           </section>
         )}
+
+        <ReportContentSection
+          contentType={article.engagementType ?? article.contentType}
+          contentId={article.id ?? article.slug}
+          contentTitle={article.title}
+        />
       </div>
 
       {relatedArticles.length > 0 && (

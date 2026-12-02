@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LogOut, User } from "lucide-react";
+import { ClipboardCheck, LogOut, PenSquare, User } from "lucide-react";
+import { isAuthorizedEditorialRole } from "@/lib/editorial";
 import { useAuth } from "../AuthProvider";
+import { isAuthorizedWriterRole } from "../writer/WriterGuard";
 
 export function AuthNavControls() {
   const { status, user, isMutating, signOut } = useAuth();
@@ -23,10 +25,40 @@ export function AuthNavControls() {
 
   if (status === "authenticated" && user) {
     const isAccountPage = pathname.startsWith("/account");
+    const isWriterPage = pathname.startsWith("/writer");
+    const isEditorialPage = pathname.startsWith("/editorial");
+    const canWrite = isAuthorizedWriterRole(user.role);
+    const canEditQueue = isAuthorizedEditorialRole(user.role);
     const firstName = user.name.trim().split(/\s+/)[0] || "Account";
 
     return (
       <div className="flex items-center gap-2">
+        {canEditQueue && (
+          <Link
+            href="/editorial"
+            className={`hidden md:inline-flex h-10 items-center gap-1.5 border px-3 text-[13px] font-medium transition-colors ${
+              isEditorialPage
+                ? "border-[#111827] bg-[#111827] text-[#FFFFFF]"
+                : "border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] hover:border-[#111827]"
+            }`}
+          >
+            <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Editorial</span>
+          </Link>
+        )}
+        {canWrite && (
+          <Link
+            href="/writer"
+            className={`hidden md:inline-flex h-10 items-center gap-1.5 border px-3 text-[13px] font-medium transition-colors ${
+              isWriterPage
+                ? "border-[#111827] bg-[#111827] text-[#FFFFFF]"
+                : "border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] hover:border-[#111827]"
+            }`}
+          >
+            <PenSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Writer</span>
+          </Link>
+        )}
         <Link
           href="/account"
           className={`inline-flex h-10 items-center gap-2 border px-3 text-[13px] font-medium transition-colors ${
@@ -43,7 +75,7 @@ export function AuthNavControls() {
           onClick={async () => {
             const outcome = await signOut();
             if (!outcome.ok) return;
-            if (isAccountPage) {
+            if (isAccountPage || isWriterPage || isEditorialPage) {
               router.replace("/login");
             } else {
               router.refresh();

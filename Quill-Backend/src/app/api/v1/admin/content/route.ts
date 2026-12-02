@@ -15,7 +15,7 @@ import type { ContentStatus, ContentType } from "@/types/domain";
 
 export async function GET(request: Request) {
   try {
-    await requireStaffApiSession(request);
+    await requireStaffApiSession(request, "admin");
     const { searchParams } = new URL(request.url);
     const statusParam = searchParams.get("status");
     const typeParam = searchParams.get("type");
@@ -35,7 +35,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const staff = await requireStaffApiSession(request);
+    const staff = await requireStaffApiSession(request, "admin");
     const body = await request.json();
     const parsed = contentInputSchema.safeParse(body);
     if (!parsed.success) {

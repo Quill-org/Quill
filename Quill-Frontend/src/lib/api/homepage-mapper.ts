@@ -517,10 +517,12 @@ export function mapBackendArticleToFrontend(raw: BackendArticle): Article {
   const summary = typeof raw.summary === "string" ? raw.summary.trim() : "";
 
   return {
+    ...(typeof raw.id === "string" && raw.id.trim() ? { id: raw.id.trim() } : {}),
     slug: raw.slug.trim(),
     title: raw.title.trim(),
     excerpt: summary,
     contentType: mapContentType(raw.contentType),
+    ...(raw.contentType === "discover" ? { engagementType: "discover" as const } : {}),
     placements: mapPlacements(raw.placements),
     category: raw.category?.name?.trim() || "Editorial",
     topics: asStringArray(raw.topics),
@@ -544,6 +546,7 @@ export function mapBackendOpportunityToFrontend(
   const summary = typeof raw.summary === "string" ? raw.summary.trim() : "";
 
   return {
+    ...(typeof raw.id === "string" && raw.id.trim() ? { id: raw.id.trim() } : {}),
     slug: raw.slug.trim(),
     title: raw.title.trim(),
     organization: raw.providerName?.trim() || "Verified Provider",
