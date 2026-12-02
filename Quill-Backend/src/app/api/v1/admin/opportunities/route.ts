@@ -77,7 +77,7 @@ export async function POST(request: Request) {
           : new Date()
         : null;
 
-    await db.insert(opportunities).values({
+    const oppValues = {
       id,
       slug: finalSlug,
       opportunityType: input.opportunityType,
@@ -111,13 +111,18 @@ export async function POST(request: Request) {
       seoTitle: input.seoTitle || null,
       seoDescription: input.seoDescription || null,
       createdByUserId: staff.user.id,
-    });
+    };
 
     if (input.tagIds.length > 0) {
-      await db
-        .insert(opportunityTags)
-        .values(input.tagIds.map((tagId) => ({ opportunityId: id, tagId })))
-        .onConflictDoNothing();
+      await db.batch([
+        db.insert(opportunities).values(oppValues),
+        db
+          .insert(opportunityTags)
+          .values(input.tagIds.map((tagId) => ({ opportunityId: id, tagId })))
+          .onConflictDoNothing(),
+      ]);
+    } else {
+      await db.insert(opportunities).values(oppValues);
     }
 
     await logAuditEvent({

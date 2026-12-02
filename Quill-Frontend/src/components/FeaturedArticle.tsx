@@ -5,10 +5,12 @@ import { toIsoDateString } from "@/lib/date";
 import { Article } from "@/types/content";
 
 interface FeaturedArticleProps {
-  article: Article;
+  article: Article | null;
 }
 
 export function FeaturedArticle({ article }: FeaturedArticleProps) {
+  if (!article) return null;
+
   return (
     <section
       aria-labelledby="featured-headline"
@@ -65,12 +67,12 @@ export function FeaturedArticle({ article }: FeaturedArticleProps) {
           </div>
         </div>
 
-        <div className="lg:col-span-7 order-1 lg:order-2">
-          <Link
-            href={`/articles/${article.slug}`}
-            className="block overflow-hidden border border-[#E5E7EB] bg-[#FFFFFF]"
-          >
-            {article.image && (
+        {article.image && (
+          <div className="lg:col-span-7 order-1 lg:order-2">
+            <Link
+              href={`/articles/${article.slug}`}
+              className="block overflow-hidden border border-[#E5E7EB] bg-[#FFFFFF]"
+            >
               <div className="relative aspect-[16/10] w-full">
                 <Image
                   src={article.image}
@@ -81,16 +83,16 @@ export function FeaturedArticle({ article }: FeaturedArticleProps) {
                   className="object-cover transition-transform duration-500 hover:scale-[1.015]"
                 />
               </div>
+            </Link>
+            {(article.imageCaption || article.imageCredit) && (
+              <p className="mt-2.5 text-[12px] leading-relaxed text-[#6B7280]">
+                {article.imageCaption}
+                {article.imageCaption && article.imageCredit ? " " : ""}
+                {article.imageCredit && <span>({article.imageCredit})</span>}
+              </p>
             )}
-          </Link>
-          {(article.imageCaption || article.imageCredit) && (
-            <p className="mt-2.5 text-[12px] leading-relaxed text-[#6B7280]">
-              {article.imageCaption}
-              {article.imageCaption && article.imageCredit ? " " : ""}
-              {article.imageCredit && <span>({article.imageCredit})</span>}
-            </p>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </section>
   );

@@ -22,6 +22,10 @@ export interface ContentProvider {
     params?: OpportunityQueryParams
   ): Promise<PaginatedResult<Opportunity>>;
   getOpportunityBySlug(slug: string): Promise<Opportunity | null>;
+  getRelatedOpportunities(
+    opportunity: Opportunity,
+    limit?: number
+  ): Promise<Opportunity[]>;
 
   searchContent(params: SearchQueryParams): Promise<SearchResults>;
 

@@ -164,8 +164,32 @@ export interface ArticleQueryParams {
   placement?: ContentPlacement;
   status?: ContentStatus | "all";
   query?: string;
+  sort?: "latest" | "oldest";
   page?: number;
   pageSize?: number;
+}
+
+export type PublicArticle = Omit<Article, "scheduledFor">;
+export type PublicOpportunity = Opportunity;
+
+export interface PublicSearchResults {
+  query: string;
+  articles: PublicArticle[];
+  opportunities: PublicOpportunity[];
+  totalCount: number;
+  limit: number;
+  hasMore: boolean;
+}
+
+export interface HomepagePayload {
+  settings: SiteSettingsMap;
+  featuredArticle: PublicArticle | null;
+  latestNews: PublicArticle[];
+  featuredGuides: PublicArticle[];
+  trendingArticles: PublicArticle[];
+  closingSoonOpportunities: PublicOpportunity[];
+  featuredOpportunities: PublicOpportunity[];
+  categories: CategorySummary[];
 }
 
 export interface OpportunityQueryParams {

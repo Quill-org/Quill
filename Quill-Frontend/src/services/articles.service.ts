@@ -1,5 +1,6 @@
+import { cache } from "react";
 import { Article, ContentPlacement, ContentType } from "@/types/content";
-import { ArticleQueryParams } from "@/types/service";
+import { ArticleDetailData, ArticleQueryParams } from "@/types/service";
 import { ContentServiceError } from "./errors";
 import { getContentProvider } from "./providers";
 
@@ -14,6 +15,12 @@ export async function getArticleBySlug(
 ): Promise<Article | null> {
   return getContentProvider().getArticleBySlug(slug);
 }
+
+export const getArticleDetail = cache(
+  async (slug: string): Promise<ArticleDetailData | null> => {
+    return getContentProvider().getArticleWithRelated(slug);
+  }
+);
 
 export async function getFeaturedArticle(): Promise<Article> {
   const featured = await getContentProvider().getFeaturedArticle();

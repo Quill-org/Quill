@@ -55,6 +55,8 @@ export interface Article {
   imageCredit?: string;
   author: Author;
   body: string[];
+  bodyMarkdown?: string;
+  updatedAt?: string;
   sections?: ArticleSection[];
   keyTakeaways?: string[];
   sources?: ArticleSource[];

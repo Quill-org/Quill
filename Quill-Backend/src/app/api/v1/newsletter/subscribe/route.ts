@@ -4,7 +4,14 @@ import crypto from "node:crypto";
 import { getDb } from "@/db";
 import { newsletterSubscribers } from "@/db/schema";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import {
+  generateNewsletterToken,
+  getConfirmationExpiryDate,
+  hashNewsletterToken,
+  isEmailDeliveryConfigured,
+} from "@/lib/newsletter";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { parseJsonBody } from "@/lib/request";
 import { newsletterSubscribeSchema } from "@/lib/validation/schemas";
 import { ContentServiceError } from "@/types/service";
 
@@ -21,41 +28,57 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const body = await parseJsonBody(request, 2048);
     const parsed = newsletterSubscribeSchema.safeParse(body);
     if (!parsed.success) {
       throw new ContentServiceError(
         "VALIDATION_ERROR",
-        parsed.error.issues[0]?.message || "Invalid email address."
+        parsed.error.issues[0]?.message || "Invalid email address.",
+        parsed.error.flatten()
       );
     }
 
     const email = parsed.data.email.toLowerCase();
     const db = getDb();
     const existing = await db
-      .select()
+      .select({
+        id: newsletterSubscribers.id,
+        status: newsletterSubscribers.status,
+        unsubscribeToken: newsletterSubscribers.unsubscribeToken,
+      })
       .from(newsletterSubscribers)
       .where(eq(newsletterSubscribers.email, email))
       .limit(1);
 
+    const emailDeliveryConfigured = isEmailDeliveryConfigured();
+
     if (existing.length > 0 && existing[0].status === "active") {
       metric("newsletter.subscribed", 1, { outcome: "already_active" });
-      return apiSuccess({
-        status: "active",
-        message: "This email address is already confirmed for Quill briefings.",
-      });
+      return apiSuccess(
+        {
+          accepted: true,
+          status: "pending_verification",
+          emailDeliveryConfigured,
+          message:
+            "If this email address is eligible, a confirmation link must be verified from your inbox before briefings begin.",
+        },
+        202
+      );
     }
 
-    const confirmationToken = crypto.randomBytes(24).toString("hex");
+    const rawConfirmationToken = generateNewsletterToken();
+    const confirmationTokenHash = hashNewsletterToken(rawConfirmationToken);
+    const confirmationExpiresAt = getConfirmationExpiryDate();
     const unsubscribeToken =
-      existing[0]?.unsubscribeToken || crypto.randomBytes(24).toString("hex");
+      existing[0]?.unsubscribeToken || generateNewsletterToken();
 
     if (existing.length > 0) {
       await db
         .update(newsletterSubscribers)
         .set({
           status: "pending",
-          confirmationToken,
+          confirmationToken: confirmationTokenHash,
+          confirmationExpiresAt,
           unsubscribeToken,
           unsubscribedAt: null,
         })
@@ -65,22 +88,30 @@ export async function POST(request: Request) {
         id: `sub_${crypto.randomUUID()}`,
         email,
         status: "pending",
-        confirmationToken,
+        confirmationToken: confirmationTokenHash,
+        confirmationExpiresAt,
         unsubscribeToken,
       });
     }
+
+    // NOTE: Email delivery (sending `rawConfirmationToken` to `email`) will be wired
+    // in a later phase when a transactional email provider is integrated.
+    // The raw token must NEVER be returned in this HTTP response.
+    void rawConfirmationToken;
 
     metric("newsletter.subscribed", 1, { outcome: "pending" });
     metric("newsletter.duration_ms", performance.now() - startedAt);
 
     return apiSuccess(
       {
-        status: "pending",
-        message:
-          "Subscription recorded. Confirm your address using the verification link below.",
-        confirmPath: `/newsletter/confirm?token=${confirmationToken}`,
+        accepted: true,
+        status: "pending_verification",
+        emailDeliveryConfigured,
+        message: emailDeliveryConfigured
+          ? "Check your inbox for a confirmation link to activate your Quill briefing subscription."
+          : "Subscription recorded as pending verification. Email confirmation delivery will be enabled once the transactional email provider is configured.",
       },
-      201
+      202
     );
   } catch (err) {
     metric("newsletter.subscribed", 1, { outcome: "error" });

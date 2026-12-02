@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { contactMessages } from "@/db/schema";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { parseJsonBody } from "@/lib/request";
 import { contactMessageSchema } from "@/lib/validation/schemas";
 import { ContentServiceError } from "@/types/service";
 
@@ -20,12 +21,13 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = await request.json();
+    const body = await parseJsonBody(request, 8192);
     const parsed = contactMessageSchema.safeParse(body);
     if (!parsed.success) {
       throw new ContentServiceError(
         "VALIDATION_ERROR",
-        parsed.error.issues[0]?.message || "Please check all fields."
+        parsed.error.issues[0]?.message || "Please check all fields.",
+        parsed.error.flatten()
       );
     }
 

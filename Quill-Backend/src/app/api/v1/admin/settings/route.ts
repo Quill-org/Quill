@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { siteSettings, user } from "@/db/schema";
@@ -42,6 +42,7 @@ export async function GET(request: Request) {
               createdAt: user.createdAt,
             })
             .from(user)
+            .where(inArray(user.role, ["admin", "editor"]))
             .orderBy(desc(user.createdAt))
         : [];
 
@@ -119,16 +120,14 @@ export async function POST(request: Request) {
         email,
         password: parsed.data.password,
         name: parsed.data.name,
-        role: parsed.data.role === "admin" ? "admin" : "user",
+        role: parsed.data.role,
       },
     });
 
-    if (parsed.data.role !== "admin") {
-      await getDb()
-        .update(user)
-        .set({ role: parsed.data.role })
-        .where(eq(user.id, created.user.id));
-    }
+    await getDb()
+      .update(user)
+      .set({ role: parsed.data.role, emailVerified: true })
+      .where(eq(user.id, created.user.id));
 
     await logAuditEvent({
       actorUserId: staff.user.id,

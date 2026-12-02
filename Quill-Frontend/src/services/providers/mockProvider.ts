@@ -3,7 +3,9 @@ import { OPPORTUNITIES } from "@/data/opportunities";
 import { toIsoDateString } from "@/lib/date";
 import { Article, Opportunity } from "@/types/content";
 import {
+  ArticleDetailData,
   ArticleQueryParams,
+  HomepageData,
   NewsQueryParams,
   OpportunityQueryParams,
   SearchQuery,
@@ -20,6 +22,30 @@ function getPublishedTimestamp(dateLabel: string): number {
 
 export const mockContentProvider: ContentProvider = {
   name: "mock",
+
+  async getHomepageData(): Promise<HomepageData> {
+    const [
+      featuredArticle,
+      latestStories,
+      openOpportunities,
+      newsArticles,
+      guidesArticles,
+    ] = await Promise.all([
+      this.getFeaturedArticle(),
+      this.getArticles({ placement: "latest" }),
+      this.getOpportunities({ includeClosed: false }),
+      this.getNews(),
+      this.getGuides(),
+    ]);
+
+    return {
+      featuredArticle,
+      latestStories,
+      openOpportunities,
+      newsArticles,
+      guidesArticles,
+    };
+  },
 
   async getArticles(params?: ArticleQueryParams): Promise<Article[]> {
     let items = ALL_ARTICLES;
@@ -53,6 +79,13 @@ export const mockContentProvider: ContentProvider = {
 
   async getArticleBySlug(slug: string): Promise<Article | null> {
     return ALL_ARTICLES.find((article) => article.slug === slug) ?? null;
+  },
+
+  async getArticleWithRelated(slug: string): Promise<ArticleDetailData | null> {
+    const article = await this.getArticleBySlug(slug);
+    if (!article) return null;
+    const related = await this.getRelatedArticles(article, 3);
+    return { article, related };
   },
 
   async getFeaturedArticle(): Promise<Article | null> {

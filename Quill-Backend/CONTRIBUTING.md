@@ -9,10 +9,10 @@ Thank you for contributing to `quill-backend`.
    ```bash
    npm install
    ```
-3. Copy `.env.example` to `.env.local` and configure Neon Postgres, Vercel Blob, Better Auth, and `CORS_ALLOWED_ORIGINS`.
-4. Push schema updates and seed initial verified records if working against a clean database:
+3. Copy `.env.example` to `.env.local` and configure Neon Postgres (`DATABASE_URL`, `DATABASE_URL_UNPOOLED`), Vercel Blob, Better Auth, and `CORS_ALLOWED_ORIGINS`.
+4. Apply database migrations and seed initial verified records if working against a clean database:
    ```bash
-   npm run db:push
+   npm run db:migrate
    npm run db:seed
    ```
 5. Start the local API server on port `4000`:
@@ -25,10 +25,14 @@ Thank you for contributing to `quill-backend`.
 Before opening a pull request, verify all checks pass cleanly:
 
 ```bash
+npm test
+npm run db:check
 npm run typecheck
 npm run lint
 npm run build
 ```
+
+See [docs/database-workflow.md](./docs/database-workflow.md) for schema modification and migration rules.
 
 ## Pull Request Guidelines
 

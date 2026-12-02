@@ -63,16 +63,21 @@ export async function POST(request: Request) {
     });
 
     const id = `med_${crypto.randomUUID()}`;
-    await getDb().insert(mediaAssets).values({
-      id,
-      url: blob.url,
-      pathname: blob.pathname,
-      filename: file.name,
-      mimeType: file.type,
-      sizeBytes: file.size,
-      altText: altText || null,
-      uploadedByUserId: staff.user.id,
-    });
+    try {
+      await getDb().insert(mediaAssets).values({
+        id,
+        url: blob.url,
+        pathname: blob.pathname,
+        filename: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        altText: altText || null,
+        uploadedByUserId: staff.user.id,
+      });
+    } catch (dbErr) {
+      await del(blob.url).catch(() => {});
+      throw dbErr;
+    }
 
     await logAuditEvent({
       actorUserId: staff.user.id,

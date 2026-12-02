@@ -3,6 +3,7 @@ import { metric } from "@vercel/functions";
 import { handleSchedule } from "@vercel/schedules";
 import { getDb } from "@/db";
 import { contents, opportunities } from "@/db/schema";
+import { pruneExpiredRateLimits } from "@/lib/rate-limit";
 import { revalidatePublicContent } from "@/services/cache";
 
 export const POST = handleSchedule(async (metadata) => {
@@ -38,6 +39,8 @@ export const POST = handleSchedule(async (metadata) => {
     )
     .returning({ id: contents.id });
 
+  const prunedRateLimits = await pruneExpiredRateLimits(now).catch(() => 0);
+
   if (expiredOpps.length > 0 || publishedScheduled.length > 0) {
     revalidatePublicContent();
   }
@@ -46,6 +49,9 @@ export const POST = handleSchedule(async (metadata) => {
     schedule: metadata.name,
   });
   metric("schedule.published_sync", publishedScheduled.length, {
+    schedule: metadata.name,
+  });
+  metric("schedule.pruned_rate_limits", prunedRateLimits, {
     schedule: metadata.name,
   });
   metric("schedule.duration_ms", performance.now() - startedAt);

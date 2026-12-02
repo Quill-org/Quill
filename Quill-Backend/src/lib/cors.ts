@@ -7,43 +7,110 @@ const DEFAULT_DEV_ORIGINS = [
   "http://127.0.0.1:5173",
 ];
 
-export function getAllowedCorsOrigins(): string[] {
-  const configured = (process.env.CORS_ALLOWED_ORIGINS || "")
-    .split(",")
-    .map((item) => item.trim().replace(/\/+$/, ""))
-    .filter(Boolean);
+function normalizeOriginEntry(raw: string): string | null {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed || trimmed === "*") return null;
 
-  const authUrl = process.env.BETTER_AUTH_URL?.trim().replace(/\/+$/, "");
+  // Reject scheme-wide wildcards such as "https://*" or "http://*"
+  if (/^https?:\/\/\*$/i.test(trimmed)) return null;
+
+  if (trimmed.includes("*")) {
+    // Wildcard patterns are only accepted over HTTPS with a concrete domain suffix
+    if (!/^https:\/\/[a-z0-9*.-]+\.[a-z]{2,}(?::\d+)?$/i.test(trimmed)) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    if (parsed.username || parsed.password) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function parseConfiguredOrigins(rawValue: string | undefined): string[] {
+  if (!rawValue) return [];
+  return rawValue
+    .split(",")
+    .map((item) => normalizeOriginEntry(item))
+    .filter((item): item is string => Boolean(item));
+}
+
+export function getAllowedCorsOrigins(): string[] {
+  const isProduction = process.env.NODE_ENV === "production";
+  const configured = parseConfiguredOrigins(process.env.CORS_ALLOWED_ORIGINS);
+  const previewPatterns = parseConfiguredOrigins(
+    process.env.CORS_PREVIEW_ORIGIN_PATTERNS
+  );
+  const authUrl = process.env.BETTER_AUTH_URL
+    ? normalizeOriginEntry(process.env.BETTER_AUTH_URL)
+    : null;
 
   const all = new Set<string>([
-    ...DEFAULT_DEV_ORIGINS,
+    ...(!isProduction ? DEFAULT_DEV_ORIGINS : []),
     ...configured,
+    ...previewPatterns,
     ...(authUrl ? [authUrl] : []),
   ]);
 
-  if (process.env.ALLOW_VERCEL_PREVIEW_ORIGINS === "true") {
+  if (
+    previewPatterns.length === 0 &&
+    process.env.ALLOW_VERCEL_PREVIEW_ORIGINS === "true"
+  ) {
     all.add("https://*.vercel.app");
   }
 
   return Array.from(all);
 }
 
-function matchesOriginPattern(origin: string, pattern: string): boolean {
+export function getTrustedAuthOrigins(): string[] {
+  const extraTrusted = parseConfiguredOrigins(
+    process.env.BETTER_AUTH_TRUSTED_ORIGINS
+  );
+  return Array.from(new Set([...getAllowedCorsOrigins(), ...extraTrusted]));
+}
+
+export function matchesOriginPattern(origin: string, pattern: string): boolean {
+  if (pattern === "*") return false;
   if (origin === pattern) return true;
   if (!pattern.includes("*")) return false;
 
   const escaped = pattern
     .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, "[^.]+");
+    .replace(/\*/g, "[a-z0-9-]+");
   return new RegExp(`^${escaped}$`, "i").test(origin);
 }
 
-export function resolveAllowedOrigin(origin: string | null): string | null {
+export function resolveAllowedOrigin(
+  origin: string | null,
+  allowedOrigins: string[] = getAllowedCorsOrigins()
+): string | null {
   if (!origin) return null;
-  const normalized = origin.trim().replace(/\/+$/, "");
-  const allowed = getAllowedCorsOrigins();
-  if (allowed.includes("*")) return normalized;
-  return allowed.some((pattern) => matchesOriginPattern(normalized, pattern))
+
+  let normalized: string;
+  try {
+    const parsed = new URL(origin.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    if (parsed.username || parsed.password) return null;
+    if (parsed.origin !== origin.trim().replace(/\/+$/, "")) {
+      return null;
+    }
+    normalized = parsed.origin;
+  } catch {
+    return null;
+  }
+
+  return allowedOrigins.some((pattern) =>
+    matchesOriginPattern(normalized, pattern)
+  )
     ? normalized
     : null;
 }

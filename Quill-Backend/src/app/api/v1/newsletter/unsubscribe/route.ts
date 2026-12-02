@@ -3,20 +3,39 @@ import { metric } from "@vercel/functions";
 import { getDb } from "@/db";
 import { newsletterSubscribers } from "@/db/schema";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { isValidNewsletterTokenFormat } from "@/lib/newsletter";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { parseJsonBody } from "@/lib/request";
+import { newsletterTokenBodySchema } from "@/lib/validation/public-api";
 import { ContentServiceError } from "@/types/service";
 
-async function processUnsubscribe(token: string | null | undefined) {
+async function processUnsubscribe(
+  token: string | null | undefined,
+  request: Request
+) {
+  const ip = getClientIp(request);
+  const rl = await checkRateLimit(`newsletter-unsub:${ip}`, 20, 300);
+  if (!rl.allowed) {
+    throw new ContentServiceError(
+      "RATE_LIMITED",
+      "Too many unsubscribe attempts. Please try again later."
+    );
+  }
+
   const cleaned = token?.trim();
-  if (!cleaned) {
+  if (!cleaned || !isValidNewsletterTokenFormat(cleaned)) {
     throw new ContentServiceError(
       "VALIDATION_ERROR",
-      "Unsubscribe token is required."
+      "A valid unsubscribe token is required."
     );
   }
 
   const db = getDb();
   const rows = await db
-    .select()
+    .select({
+      id: newsletterSubscribers.id,
+      email: newsletterSubscribers.email,
+    })
     .from(newsletterSubscribers)
     .where(eq(newsletterSubscribers.unsubscribeToken, cleaned))
     .limit(1);
@@ -48,7 +67,7 @@ async function processUnsubscribe(token: string | null | undefined) {
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const data = await processUnsubscribe(searchParams.get("token"));
+    const data = await processUnsubscribe(searchParams.get("token"), request);
     return apiSuccess(data);
   } catch (err) {
     return apiError(err);
@@ -57,10 +76,16 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json().catch(() => ({}))) as {
-      token?: string;
-    };
-    const data = await processUnsubscribe(body.token);
+    const body = await parseJsonBody(request, 2048);
+    const parsed = newsletterTokenBodySchema.safeParse(body);
+    if (!parsed.success) {
+      throw new ContentServiceError(
+        "VALIDATION_ERROR",
+        parsed.error.issues[0]?.message || "A valid unsubscribe token is required.",
+        parsed.error.flatten()
+      );
+    }
+    const data = await processUnsubscribe(parsed.data.token, request);
     return apiSuccess(data);
   } catch (err) {
     return apiError(err);

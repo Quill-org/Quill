@@ -88,7 +88,7 @@ export async function PATCH(
           ? new Date()
           : current.publishedAt;
 
-    await db
+    const updateOpportunityQuery = db
       .update(opportunities)
       .set({
         slug: nextSlug,
@@ -166,15 +166,23 @@ export async function PATCH(
       .where(eq(opportunities.id, id));
 
     if (input.tagIds) {
-      await db
+      const clearTagsQuery = db
         .delete(opportunityTags)
         .where(eq(opportunityTags.opportunityId, id));
       if (input.tagIds.length > 0) {
-        await db
-          .insert(opportunityTags)
-          .values(input.tagIds.map((tagId) => ({ opportunityId: id, tagId })))
-          .onConflictDoNothing();
+        await db.batch([
+          updateOpportunityQuery,
+          clearTagsQuery,
+          db
+            .insert(opportunityTags)
+            .values(input.tagIds.map((tagId) => ({ opportunityId: id, tagId })))
+            .onConflictDoNothing(),
+        ]);
+      } else {
+        await db.batch([updateOpportunityQuery, clearTagsQuery]);
       }
+    } else {
+      await updateOpportunityQuery;
     }
 
     await logAuditEvent({

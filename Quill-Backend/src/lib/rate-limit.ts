@@ -1,6 +1,7 @@
-import { sql } from "drizzle-orm";
+import { lt, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { rateLimits } from "@/db/schema";
+import { ContentServiceError } from "@/types/service";
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -8,6 +9,10 @@ export interface RateLimitResult {
   resetAt: Date;
 }
 
+/**
+ * Atomic PostgreSQL-backed rate limiter. Fails closed on database failures so
+ * transient DB errors never bypass rate-limiting protections.
+ */
 export async function checkRateLimit(
   bucketKey: string,
   maxRequests: number,
@@ -17,23 +22,38 @@ export async function checkRateLimit(
   const now = new Date();
   const nextReset = new Date(now.getTime() + windowSeconds * 1000);
 
-  const rows = await db
-    .insert(rateLimits)
-    .values({
-      key: bucketKey,
-      count: 1,
-      resetAt: nextReset,
-    })
-    .onConflictDoUpdate({
-      target: rateLimits.key,
-      set: {
-        count: sql`CASE WHEN ${rateLimits.resetAt} <= ${now} THEN 1 ELSE ${rateLimits.count} + 1 END`,
-        resetAt: sql`CASE WHEN ${rateLimits.resetAt} <= ${now} THEN ${nextReset} ELSE ${rateLimits.resetAt} END`,
-      },
-    })
-    .returning();
+  let rows: (typeof rateLimits.$inferSelect)[];
+  try {
+    rows = await db
+      .insert(rateLimits)
+      .values({
+        key: bucketKey,
+        count: 1,
+        resetAt: nextReset,
+      })
+      .onConflictDoUpdate({
+        target: rateLimits.key,
+        set: {
+          count: sql`CASE WHEN ${rateLimits.resetAt} <= ${now} THEN 1 ELSE ${rateLimits.count} + 1 END`,
+          resetAt: sql`CASE WHEN ${rateLimits.resetAt} <= ${now} THEN ${nextReset} ELSE ${rateLimits.resetAt} END`,
+        },
+      })
+      .returning();
+  } catch {
+    throw new ContentServiceError(
+      "INTERNAL_ERROR",
+      "Rate limit verification is temporarily unavailable."
+    );
+  }
 
   const row = rows[0];
+  if (!row) {
+    throw new ContentServiceError(
+      "INTERNAL_ERROR",
+      "Rate limit verification failed."
+    );
+  }
+
   const allowed = row.count <= maxRequests;
   return {
     allowed,
@@ -42,10 +62,22 @@ export async function checkRateLimit(
   };
 }
 
+export async function pruneExpiredRateLimits(
+  before: Date = new Date()
+): Promise<number> {
+  const deleted = await getDb()
+    .delete(rateLimits)
+    .where(lt(rateLimits.resetAt, before))
+    .returning({ key: rateLimits.key });
+  return deleted.length;
+}
+
 export function getClientIp(request: Request): string {
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) {
-    return forwarded.split(",")[0].trim();
+    const first = forwarded.split(",")[0].trim().slice(0, 64);
+    if (first) return first;
   }
-  return request.headers.get("x-real-ip") || "unknown";
+  const realIp = request.headers.get("x-real-ip")?.trim().slice(0, 64);
+  return realIp || "unknown";
 }

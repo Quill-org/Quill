@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { ContentServiceError, type ServiceError } from "@/types/service";
+import { mapDatabaseError, sanitizeDatabaseErrorForLog } from "@/lib/db-errors";
+import { type ServiceError } from "@/types/service";
 
 const STATUS_BY_CODE: Record<ServiceError["code"], number> = {
   NOT_FOUND: 404,
@@ -16,21 +17,25 @@ export function apiSuccess<T>(data: T, status = 200) {
 }
 
 export function apiError(err: unknown) {
-  if (err instanceof ContentServiceError) {
+  const mappedDbError = mapDatabaseError(err);
+  if (mappedDbError) {
+    if (mappedDbError.code === "INTERNAL_ERROR") {
+      console.error("[Database Error]", sanitizeDatabaseErrorForLog(err));
+    }
     return NextResponse.json(
       {
         ok: false,
         error: {
-          code: err.code,
-          message: err.message,
-          ...(err.details ? { details: err.details } : {}),
+          code: mappedDbError.code,
+          message: mappedDbError.message,
+          ...(mappedDbError.details ? { details: mappedDbError.details } : {}),
         },
       },
-      { status: STATUS_BY_CODE[err.code] ?? 500 }
+      { status: STATUS_BY_CODE[mappedDbError.code] ?? 500 }
     );
   }
 
-  console.error("[API Error]", err);
+  console.error("[API Error]", sanitizeDatabaseErrorForLog(err));
   return NextResponse.json(
     {
       ok: false,

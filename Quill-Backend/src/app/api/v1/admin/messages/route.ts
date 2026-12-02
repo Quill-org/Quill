@@ -35,10 +35,15 @@ export async function PATCH(request: Request) {
       );
     }
 
-    await getDb()
+    const updated = await getDb()
       .update(contactMessages)
       .set({ status: body.status })
-      .where(eq(contactMessages.id, body.id));
+      .where(eq(contactMessages.id, body.id))
+      .returning({ id: contactMessages.id });
+
+    if (updated.length === 0) {
+      throw new ContentServiceError("NOT_FOUND", "Message not found.");
+    }
 
     await logAuditEvent({
       actorUserId: staff.user.id,

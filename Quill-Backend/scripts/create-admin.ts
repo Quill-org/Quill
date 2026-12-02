@@ -7,7 +7,12 @@ async function main() {
   const email = process.argv[2] || process.env.ADMIN_SEED_EMAIL;
   const password = process.argv[3] || process.env.ADMIN_SEED_PASSWORD;
   const name = process.argv[4] || process.env.ADMIN_SEED_NAME || "Quill Admin";
-  const role = (process.argv[5] as "admin" | "editor") || "admin";
+  const rawRole = process.argv[5] || "admin";
+  if (rawRole !== "admin" && rawRole !== "editor") {
+    console.error('Role must be "admin" or "editor".');
+    process.exit(1);
+  }
+  const role: "admin" | "editor" = rawRole;
 
   if (!email || !password) {
     console.error(
@@ -24,7 +29,10 @@ async function main() {
     .limit(1);
 
   if (existing.length > 0) {
-    await db.update(user).set({ role }).where(eq(user.id, existing[0].id));
+    await db
+      .update(user)
+      .set({ role, emailVerified: true })
+      .where(eq(user.id, existing[0].id));
     console.log(`Updated role for existing user ${email} to ${role}`);
     return;
   }
@@ -34,13 +42,14 @@ async function main() {
       email,
       password,
       name,
-      role: role === "admin" ? "admin" : "user",
+      role,
     },
   });
 
-  if (role !== "admin") {
-    await db.update(user).set({ role }).where(eq(user.id, created.user.id));
-  }
+  await db
+    .update(user)
+    .set({ role, emailVerified: true })
+    .where(eq(user.id, created.user.id));
 
   console.log(`Created ${role} user: ${email}`);
 }

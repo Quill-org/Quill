@@ -43,6 +43,11 @@ export function NewsFilterView({ articles }: NewsFilterViewProps) {
             />
           ))}
         </div>
+      ) : articles.length === 0 ? (
+        <EmptyState
+          title="No published news dispatches yet"
+          description="Verified news dispatches across Nigerian and international desks will appear here once published."
+        />
       ) : (
         <EmptyState
           title="No dispatches in this region yet"

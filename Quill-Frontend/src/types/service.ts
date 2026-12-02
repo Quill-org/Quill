@@ -35,6 +35,7 @@ export interface ArticleQueryParams {
 export interface NewsQueryParams {
   region?: NewsRegion;
   category?: string;
+  page?: number;
   limit?: number;
 }
 
@@ -56,4 +57,17 @@ export interface SearchResults {
   opportunities: Opportunity[];
   totalArticles: number;
   totalOpportunities: number;
+}
+
+export interface HomepageData {
+  featuredArticle: Article | null;
+  latestStories: Article[];
+  openOpportunities: Opportunity[];
+  newsArticles: Article[];
+  guidesArticles: Article[];
+}
+
+export interface ArticleDetailData {
+  article: Article;
+  related: Article[];
 }

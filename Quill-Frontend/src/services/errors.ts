@@ -1,3 +1,4 @@
+import { isApiError } from "@/lib/api";
 import { ServiceError, ServiceResult } from "@/types/service";
 
 export class ContentServiceError extends Error {
@@ -11,6 +12,9 @@ export class ContentServiceError extends Error {
 }
 
 export function toServiceError(error: unknown): ServiceError {
+  if (isApiError(error)) {
+    return { code: error.code, message: error.message };
+  }
   if (error instanceof ContentServiceError) {
     return { code: error.code, message: error.message };
   }

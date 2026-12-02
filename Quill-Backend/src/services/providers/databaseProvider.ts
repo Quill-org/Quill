@@ -7,6 +7,7 @@ import {
   inArray,
   isNull,
   lte,
+  ne,
   or,
   sql,
 } from "drizzle-orm";
@@ -21,7 +22,12 @@ import {
   siteSettings,
   tags,
 } from "@/db/schema";
-import { isPastDeadline, getDaysUntil } from "@/lib/date";
+import { getDaysUntil, isPastDeadline } from "@/lib/date";
+import {
+  computePaginationMeta,
+  getClosingSoonCutoff,
+  normalizePagination,
+} from "@/lib/query-helpers";
 import type {
   Article,
   ArticleQueryParams,
@@ -63,7 +69,12 @@ function computeEffectiveStatus(
   deadlineType: DeadlineType,
   deadlineAt: Date | null
 ): Opportunity["effectiveStatus"] {
-  if (status === "closed" || status === "archived" || status === "draft" || status === "review") {
+  if (
+    status === "closed" ||
+    status === "archived" ||
+    status === "draft" ||
+    status === "review"
+  ) {
     return status;
   }
   if (status === "expired") {
@@ -233,7 +244,11 @@ async function hydrateOpportunities(
       verificationStatus: row.verificationStatus as VerificationStatus,
       verifiedAt: row.verifiedAt ? row.verifiedAt.toISOString() : null,
       status,
-      effectiveStatus: computeEffectiveStatus(status, deadlineType, row.deadlineAt),
+      effectiveStatus: computeEffectiveStatus(
+        status,
+        deadlineType,
+        row.deadlineAt
+      ),
       isFeatured: row.isFeatured,
       tags: tagMap.get(row.id) ?? [],
       publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
@@ -248,8 +263,10 @@ async function hydrateOpportunities(
 export const databaseProvider: ContentProvider = {
   async listArticles(params: ArticleQueryParams = {}) {
     const db = getDb();
-    const page = Math.max(1, params.page ?? 1);
-    const pageSize = Math.min(50, Math.max(1, params.pageSize ?? 24));
+    const { page, pageSize, offset } = normalizePagination(
+      params.page,
+      params.pageSize
+    );
     const now = new Date();
 
     const conditions = [];
@@ -277,10 +294,29 @@ export const databaseProvider: ContentProvider = {
       if (cat.length === 0) {
         return {
           items: [],
-          pagination: { page, pageSize, total: 0, totalPages: 0 },
+          pagination: computePaginationMeta(page, pageSize, 0),
         };
       }
       conditions.push(eq(contents.categoryId, cat[0].id));
+    }
+    if (params.placement) {
+      const placementJson = JSON.stringify([params.placement]);
+      conditions.push(sql`${contents.placements} @> ${placementJson}::jsonb`);
+    }
+    if (params.topic) {
+      const normalizedTopic = params.topic.toLowerCase();
+      const matchingTagContentIds = db
+        .select({ contentId: contentTags.contentId })
+        .from(contentTags)
+        .innerJoin(tags, eq(contentTags.tagId, tags.id))
+        .where(ilike(tags.slug, normalizedTopic));
+
+      conditions.push(
+        or(
+          sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${contents.topics}) AS t WHERE lower(t) = ${normalizedTopic})`,
+          inArray(contents.id, matchingTagContentIds)
+        )
+      );
     }
     if (params.query?.trim()) {
       const q = `%${params.query.trim()}%`;
@@ -294,39 +330,38 @@ export const databaseProvider: ContentProvider = {
       );
     }
 
+    const orderByClauses =
+      params.sort === "oldest"
+        ? [
+            sql`${contents.publishedAt} ASC NULLS LAST`,
+            asc(contents.createdAt),
+          ]
+        : [
+            sql`${contents.publishedAt} DESC NULLS LAST`,
+            desc(contents.createdAt),
+          ];
+
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-    const rows = await db
-      .select()
-      .from(contents)
-      .where(whereClause)
-      .orderBy(desc(contents.publishedAt), desc(contents.createdAt));
+    const [countRows, rows] = await Promise.all([
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(contents)
+        .where(whereClause),
+      db
+        .select()
+        .from(contents)
+        .where(whereClause)
+        .orderBy(...orderByClauses)
+        .limit(pageSize)
+        .offset(offset),
+    ]);
 
-    let hydrated = await hydrateArticles(rows);
+    const total = countRows[0]?.total ?? 0;
+    const hydrated = await hydrateArticles(rows);
 
-    if (params.placement) {
-      hydrated = hydrated.filter((item) =>
-        item.placements.includes(params.placement!)
-      );
-    }
-    if (params.topic) {
-      const normalizedTopic = params.topic.toLowerCase();
-      hydrated = hydrated.filter(
-        (item) =>
-          item.topics.some((t) => t.toLowerCase() === normalizedTopic) ||
-          item.tags.some((t) => t.slug.toLowerCase() === normalizedTopic)
-      );
-    }
-
-    const total = hydrated.length;
-    const start = (page - 1) * pageSize;
     return {
-      items: hydrated.slice(start, start + pageSize),
-      pagination: {
-        page,
-        pageSize,
-        total,
-        totalPages: Math.ceil(total / pageSize),
-      },
+      items: hydrated,
+      pagination: computePaginationMeta(page, pageSize, total),
     };
   },
 
@@ -361,17 +396,39 @@ export const databaseProvider: ContentProvider = {
   },
 
   async getRelatedArticles(article: Article, limit = 3) {
-    const { items } = await this.listArticles({ pageSize: 50 });
-    const topicSet = new Set(article.topics.map((t) => t.toLowerCase()));
+    const db = getDb();
+    const now = new Date();
+    const safeLimit = Math.max(1, Math.min(12, limit));
 
-    const scored = items
-      .filter((candidate) => candidate.id !== article.id)
+    const candidates = await db
+      .select({
+        id: contents.id,
+        contentType: contents.contentType,
+        categoryId: contents.categoryId,
+        region: contents.region,
+        topics: contents.topics,
+      })
+      .from(contents)
+      .where(
+        and(
+          ne(contents.id, article.id),
+          eq(contents.status, "published"),
+          or(isNull(contents.publishedAt), lte(contents.publishedAt, now))
+        )
+      )
+      .orderBy(
+        sql`${contents.publishedAt} DESC NULLS LAST`,
+        desc(contents.createdAt)
+      )
+      .limit(30);
+
+    if (candidates.length === 0) return [];
+
+    const topicSet = new Set(article.topics.map((t) => t.toLowerCase()));
+    const rankedIds = candidates
       .map((candidate) => {
         let score = 0;
-        if (
-          article.category?.id &&
-          candidate.category?.id === article.category.id
-        ) {
+        if (article.category?.id && candidate.categoryId === article.category.id) {
           score += 4;
         }
         if (candidate.contentType === article.contentType) {
@@ -380,26 +437,49 @@ export const databaseProvider: ContentProvider = {
         if (article.region && candidate.region === article.region) {
           score += 2;
         }
-        for (const topic of candidate.topics) {
+        const candidateTopics = Array.isArray(candidate.topics)
+          ? candidate.topics
+          : [];
+        for (const topic of candidateTopics) {
           if (topicSet.has(topic.toLowerCase())) {
             score += 3;
           }
         }
-        return { candidate, score };
+        return { id: candidate.id, score };
       })
-      .sort((a, b) => b.score - a.score);
+      .sort((a, b) => b.score - a.score)
+      .slice(0, safeLimit)
+      .map((entry) => entry.id);
 
-    return scored.slice(0, limit).map((item) => item.candidate);
+    if (rankedIds.length === 0) return [];
+
+    const fullRows = await db
+      .select()
+      .from(contents)
+      .where(inArray(contents.id, rankedIds));
+
+    const hydrated = await hydrateArticles(fullRows);
+    const orderMap = new Map(rankedIds.map((id, idx) => [id, idx]));
+    hydrated.sort(
+      (a, b) => (orderMap.get(a.id) ?? 0) - (orderMap.get(b.id) ?? 0)
+    );
+    return hydrated;
   },
 
   async listOpportunities(params: OpportunityQueryParams = {}) {
     const db = getDb();
-    const page = Math.max(1, params.page ?? 1);
-    const pageSize = Math.min(50, Math.max(1, params.pageSize ?? 24));
+    const { page, pageSize, offset } = normalizePagination(
+      params.page,
+      params.pageSize
+    );
+    const now = new Date();
+    const closingSoonCutoff = getClosingSoonCutoff(now);
 
     const conditions = [];
     if (!params.status) {
-      conditions.push(inArray(opportunities.status, ["published", "closed", "expired"]));
+      conditions.push(
+        inArray(opportunities.status, ["published", "closed", "expired"])
+      );
     } else if (params.status !== "all") {
       conditions.push(eq(opportunities.status, params.status));
     }
@@ -416,6 +496,43 @@ export const databaseProvider: ContentProvider = {
     if (params.featured) {
       conditions.push(eq(opportunities.isFeatured, true));
     }
+    if (params.region && params.region !== "all") {
+      const target = params.region.toLowerCase();
+      conditions.push(
+        or(
+          sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${opportunities.eligibleRegions}) AS r WHERE lower(r) = ${target})`,
+          sql`EXISTS (SELECT 1 FROM jsonb_array_elements_text(${opportunities.eligibleCountries}) AS c WHERE lower(c) = ${target})`
+        )
+      );
+    }
+    if (params.availability && params.availability !== "all") {
+      if (params.availability === "open") {
+        conditions.push(eq(opportunities.status, "published"));
+        conditions.push(
+          or(
+            ne(opportunities.deadlineType, "fixed"),
+            isNull(opportunities.deadlineAt),
+            sql`${opportunities.deadlineAt} >= ${now}`
+          )
+        );
+      } else if (params.availability === "closing_soon") {
+        conditions.push(eq(opportunities.status, "published"));
+        conditions.push(eq(opportunities.deadlineType, "fixed"));
+        conditions.push(sql`${opportunities.deadlineAt} >= ${now}`);
+        conditions.push(sql`${opportunities.deadlineAt} <= ${closingSoonCutoff}`);
+      } else if (params.availability === "expired") {
+        conditions.push(
+          or(
+            eq(opportunities.status, "expired"),
+            and(
+              eq(opportunities.status, "published"),
+              eq(opportunities.deadlineType, "fixed"),
+              sql`${opportunities.deadlineAt} < ${now}`
+            )
+          )
+        );
+      }
+    }
     if (params.query?.trim()) {
       const q = `%${params.query.trim()}%`;
       conditions.push(
@@ -430,71 +547,38 @@ export const databaseProvider: ContentProvider = {
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
-    const rows = await db
-      .select()
-      .from(opportunities)
-      .where(whereClause)
-      .orderBy(
-        params.sort === "latest"
-          ? desc(opportunities.publishedAt)
-          : asc(opportunities.deadlineAt),
-        desc(opportunities.createdAt)
-      );
+    const orderByClauses =
+      params.sort === "latest"
+        ? [
+            sql`${opportunities.publishedAt} DESC NULLS LAST`,
+            desc(opportunities.createdAt),
+          ]
+        : [
+            sql`CASE WHEN ${opportunities.status} IN ('closed', 'expired') OR (${opportunities.deadlineType} = 'fixed' AND ${opportunities.deadlineAt} IS NOT NULL AND ${opportunities.deadlineAt} < ${now}) THEN 1 ELSE 0 END ASC`,
+            sql`${opportunities.deadlineAt} ASC NULLS LAST`,
+            desc(opportunities.createdAt),
+          ];
 
-    let hydrated = await hydrateOpportunities(rows);
+    const [countRows, rows] = await Promise.all([
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(opportunities)
+        .where(whereClause),
+      db
+        .select()
+        .from(opportunities)
+        .where(whereClause)
+        .orderBy(...orderByClauses)
+        .limit(pageSize)
+        .offset(offset),
+    ]);
 
-    if (params.region && params.region !== "all") {
-      const target = params.region.toLowerCase();
-      hydrated = hydrated.filter(
-        (opp) =>
-          opp.eligibleRegions.some((r) => r.toLowerCase() === target) ||
-          opp.eligibleCountries.some((c) => c.toLowerCase() === target)
-      );
-    }
+    const total = countRows[0]?.total ?? 0;
+    const hydrated = await hydrateOpportunities(rows);
 
-    if (params.availability && params.availability !== "all") {
-      if (params.availability === "open") {
-        hydrated = hydrated.filter(
-          (opp) =>
-            opp.effectiveStatus === "open" ||
-            opp.effectiveStatus === "closing_soon"
-        );
-      } else {
-        hydrated = hydrated.filter(
-          (opp) => opp.effectiveStatus === params.availability
-        );
-      }
-    }
-
-    // Sort active open opportunities ahead of closed/expired unless explicit latest sort
-    if (params.sort !== "latest") {
-      hydrated.sort((a, b) => {
-        const aClosed =
-          a.effectiveStatus === "expired" || a.effectiveStatus === "closed";
-        const bClosed =
-          b.effectiveStatus === "expired" || b.effectiveStatus === "closed";
-        if (aClosed !== bClosed) return aClosed ? 1 : -1;
-        if (a.deadlineAt && b.deadlineAt) {
-          return (
-            new Date(a.deadlineAt).getTime() - new Date(b.deadlineAt).getTime()
-          );
-        }
-        if (a.deadlineAt) return -1;
-        if (b.deadlineAt) return 1;
-        return 0;
-      });
-    }
-
-    const total = hydrated.length;
-    const start = (page - 1) * pageSize;
     return {
-      items: hydrated.slice(start, start + pageSize),
-      pagination: {
-        page,
-        pageSize,
-        total,
-        totalPages: Math.ceil(total / pageSize),
-      },
+      items: hydrated,
+      pagination: computePaginationMeta(page, pageSize, total),
     };
   },
 
@@ -514,6 +598,99 @@ export const databaseProvider: ContentProvider = {
     if (rows.length === 0) return null;
     const hydrated = await hydrateOpportunities(rows);
     return hydrated[0] ?? null;
+  },
+
+  async getRelatedOpportunities(opportunity: Opportunity, limit = 3) {
+    const db = getDb();
+    const now = new Date();
+    const safeLimit = Math.max(1, Math.min(12, limit));
+
+    const candidates = await db
+      .select({
+        id: opportunities.id,
+        opportunityType: opportunities.opportunityType,
+        fundingType: opportunities.fundingType,
+        workMode: opportunities.workMode,
+        eligibleRegions: opportunities.eligibleRegions,
+        disciplines: opportunities.disciplines,
+      })
+      .from(opportunities)
+      .where(
+        and(
+          ne(opportunities.id, opportunity.id),
+          eq(opportunities.status, "published"),
+          or(
+            ne(opportunities.deadlineType, "fixed"),
+            isNull(opportunities.deadlineAt),
+            sql`${opportunities.deadlineAt} >= ${now}`
+          )
+        )
+      )
+      .orderBy(
+        sql`${opportunities.deadlineAt} ASC NULLS LAST`,
+        desc(opportunities.createdAt)
+      )
+      .limit(30);
+
+    if (candidates.length === 0) return [];
+
+    const regionSet = new Set(
+      opportunity.eligibleRegions.map((item) => item.toLowerCase())
+    );
+    const disciplineSet = new Set(
+      opportunity.disciplines.map((item) => item.toLowerCase())
+    );
+
+    const rankedIds = candidates
+      .map((candidate) => {
+        let score = 0;
+        if (candidate.opportunityType === opportunity.opportunityType) {
+          score += 4;
+        }
+        if (
+          opportunity.fundingType &&
+          candidate.fundingType === opportunity.fundingType
+        ) {
+          score += 2;
+        }
+        if (opportunity.workMode && candidate.workMode === opportunity.workMode) {
+          score += 1;
+        }
+        const candidateRegions = Array.isArray(candidate.eligibleRegions)
+          ? candidate.eligibleRegions
+          : [];
+        for (const region of candidateRegions) {
+          if (regionSet.has(region.toLowerCase())) {
+            score += 2;
+          }
+        }
+        const candidateDisciplines = Array.isArray(candidate.disciplines)
+          ? candidate.disciplines
+          : [];
+        for (const discipline of candidateDisciplines) {
+          if (disciplineSet.has(discipline.toLowerCase())) {
+            score += 3;
+          }
+        }
+        return { id: candidate.id, score };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, safeLimit)
+      .map((entry) => entry.id);
+
+    if (rankedIds.length === 0) return [];
+
+    const fullRows = await db
+      .select()
+      .from(opportunities)
+      .where(inArray(opportunities.id, rankedIds));
+
+    const hydrated = await hydrateOpportunities(fullRows);
+    const orderMap = new Map(rankedIds.map((id, idx) => [id, idx]));
+    hydrated.sort(
+      (a, b) => (orderMap.get(a.id) ?? 0) - (orderMap.get(b.id) ?? 0)
+    );
+    return hydrated;
   },
 
   async searchContent(params: SearchQueryParams): Promise<SearchResults> {

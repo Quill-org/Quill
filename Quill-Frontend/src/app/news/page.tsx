@@ -1,7 +1,13 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
+import { LoadingState } from "@/components/AsyncFeedback";
+import { NewsErrorState } from "@/components/NewsErrorState";
 import { NewsFilterView } from "@/components/NewsFilterView";
+import { toSafeNewsErrorMessage } from "@/lib/api";
 import { buildPageMetadata } from "@/lib/site";
-import { getNewsArticles } from "@/services";
+import { getNewsArticles, runServiceResult } from "@/services";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = buildPageMetadata({
   title: "News",
@@ -10,9 +16,19 @@ export const metadata: Metadata = buildPageMetadata({
   path: "/news",
 });
 
-export default async function NewsPage() {
-  const newsArticles = await getNewsArticles();
+async function NewsContent() {
+  const result = await runServiceResult(() => getNewsArticles());
 
+  if (!result.ok) {
+    return (
+      <NewsErrorState message={toSafeNewsErrorMessage(result.error)} />
+    );
+  }
+
+  return <NewsFilterView articles={result.data} />;
+}
+
+export default function NewsPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-10 sm:pt-14 pb-12">
       <header className="mb-8 max-w-2xl">
@@ -28,7 +44,9 @@ export default async function NewsPage() {
         </p>
       </header>
 
-      <NewsFilterView articles={newsArticles} />
+      <Suspense fallback={<LoadingState message="Loading news dispatches..." />}>
+        <NewsContent />
+      </Suspense>
     </div>
   );
 }

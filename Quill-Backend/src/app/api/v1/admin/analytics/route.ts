@@ -6,24 +6,23 @@ import {
   contactMessages,
   contents,
   newsletterSubscribers,
+  opportunities,
 } from "@/db/schema";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { requireStaffApiSession } from "@/lib/auth-guards";
-import {
-  getAllOpportunities,
-  getClosingSoonOpportunities,
-} from "@/services/opportunities.service";
+import { getClosingSoonCutoff } from "@/lib/query-helpers";
 
 export async function GET(request: Request) {
   try {
     await requireStaffApiSession(request);
     const db = getDb();
+    const now = new Date();
+    const closingSoonCutoff = getClosingSoonCutoff(now);
 
     const [
-      contentMetaRows,
-      allOppsRes,
-      closingSoonRes,
-      subscriberRows,
+      contentStatsRows,
+      opportunityStatsRows,
+      subscriberStatsRows,
       unreadMessagesRows,
       outboundCountRows,
       topClicks,
@@ -32,17 +31,27 @@ export async function GET(request: Request) {
     ] = await Promise.all([
       db
         .select({
-          status: contents.status,
-          scheduledFor: contents.scheduledFor,
+          total: sql<number>`count(*)::int`,
+          published: sql<number>`count(*) FILTER (WHERE ${contents.status} = 'published')::int`,
+          draftOrReview: sql<number>`count(*) FILTER (WHERE ${contents.status} IN ('draft', 'review'))::int`,
+          scheduled: sql<number>`count(*) FILTER (WHERE ${contents.scheduledFor} IS NOT NULL AND ${contents.status} <> 'published')::int`,
         })
         .from(contents),
-      getAllOpportunities({ status: "all", sort: "latest", pageSize: 200 }),
-      getClosingSoonOpportunities(6),
       db
-        .select({ status: newsletterSubscribers.status })
+        .select({
+          total: sql<number>`count(*)::int`,
+          open: sql<number>`count(*) FILTER (WHERE ${opportunities.status} = 'published' AND (${opportunities.deadlineType} <> 'fixed' OR ${opportunities.deadlineAt} IS NULL OR ${opportunities.deadlineAt} >= ${now}))::int`,
+          closingSoon: sql<number>`count(*) FILTER (WHERE ${opportunities.status} = 'published' AND ${opportunities.deadlineType} = 'fixed' AND ${opportunities.deadlineAt} >= ${now} AND ${opportunities.deadlineAt} <= ${closingSoonCutoff})::int`,
+        })
+        .from(opportunities),
+      db
+        .select({
+          total: sql<number>`count(*)::int`,
+          active: sql<number>`count(*) FILTER (WHERE ${newsletterSubscribers.status} = 'active')::int`,
+        })
         .from(newsletterSubscribers),
       db
-        .select({ id: contactMessages.id })
+        .select({ total: sql<number>`count(*)::int` })
         .from(contactMessages)
         .where(eq(contactMessages.status, "new")),
       db
@@ -72,35 +81,22 @@ export async function GET(request: Request) {
       db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(20),
     ]);
 
-    const publishedContentCount = contentMetaRows.filter(
-      (c) => c.status === "published"
-    ).length;
-    const draftOrReviewContentCount = contentMetaRows.filter(
-      (c) => c.status === "draft" || c.status === "review"
-    ).length;
-    const scheduledContentCount = contentMetaRows.filter(
-      (c) => Boolean(c.scheduledFor) && c.status !== "published"
-    ).length;
-    const openOpportunitiesCount = allOppsRes.items.filter(
-      (o) =>
-        o.effectiveStatus === "open" || o.effectiveStatus === "closing_soon"
-    ).length;
-    const activeSubscribersCount = subscriberRows.filter(
-      (s) => s.status === "active"
-    ).length;
+    const contentStats = contentStatsRows[0];
+    const oppStats = opportunityStatsRows[0];
+    const subStats = subscriberStatsRows[0];
 
     return apiSuccess({
       overview: {
-        totalContentCount: contentMetaRows.length,
-        publishedContentCount,
-        draftOrReviewContentCount,
-        scheduledContentCount,
-        totalOpportunitiesCount: allOppsRes.pagination.total,
-        openOpportunitiesCount,
-        closingSoonCount: closingSoonRes.items.length,
-        activeSubscribersCount,
-        totalSubscribersCount: subscriberRows.length,
-        unreadMessagesCount: unreadMessagesRows.length,
+        totalContentCount: contentStats?.total ?? 0,
+        publishedContentCount: contentStats?.published ?? 0,
+        draftOrReviewContentCount: contentStats?.draftOrReview ?? 0,
+        scheduledContentCount: contentStats?.scheduled ?? 0,
+        totalOpportunitiesCount: oppStats?.total ?? 0,
+        openOpportunitiesCount: oppStats?.open ?? 0,
+        closingSoonCount: oppStats?.closingSoon ?? 0,
+        activeSubscribersCount: subStats?.active ?? 0,
+        totalSubscribersCount: subStats?.total ?? 0,
+        unreadMessagesCount: unreadMessagesRows[0]?.total ?? 0,
         outboundClickCount: outboundCountRows[0]?.total ?? 0,
       },
       topClicks,

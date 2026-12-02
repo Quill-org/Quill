@@ -58,6 +58,10 @@ async function ensureSeedAdmin() {
     .limit(1);
 
   if (existing.length > 0) {
+    await db
+      .update(user)
+      .set({ emailVerified: true })
+      .where(eq(user.id, existing[0].id));
     return existing[0].id;
   }
 
@@ -69,6 +73,11 @@ async function ensureSeedAdmin() {
       role: "admin",
     },
   });
+
+  await db
+    .update(user)
+    .set({ emailVerified: true })
+    .where(eq(user.id, created.user.id));
 
   console.log(`Seeded admin staff account for ${email}`);
   return created.user.id;

@@ -4,10 +4,11 @@ import crypto from "node:crypto";
 import { getDb } from "@/db";
 import { analyticsEvents } from "@/db/schema";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { serializePublicSearchResults } from "@/lib/public-serializers";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { parseSearchQuery } from "@/lib/validation/public-api";
 import { searchContent } from "@/services/search.service";
 import { ContentServiceError } from "@/types/service";
-import type { ContentType, OpportunityType } from "@/types/domain";
 
 export async function GET(request: Request) {
   const startedAt = performance.now();
@@ -23,51 +24,54 @@ export async function GET(request: Request) {
     }
 
     const { searchParams } = new URL(request.url);
-    const query = (searchParams.get("q") || "").trim();
-    const type =
-      (searchParams.get("type") as ContentType | OpportunityType | "all") ||
-      "all";
-    const category = searchParams.get("category") || undefined;
-    const region = searchParams.get("region") || undefined;
-    const availability =
-      searchParams.get("availability") === "open" ? "open" : "all";
-    const limit = Number(searchParams.get("limit")) || 12;
+    const params = parseSearchQuery(searchParams);
 
-    const results = await searchContent({
-      query,
-      contentType: type,
-      category,
-      region,
-      availability,
-      limit,
-    });
-
-    metric("search.query", 1, {
-      outcome: results.totalCount > 0 ? "hit" : "miss",
-      type,
-    });
-    metric("search.duration_ms", performance.now() - startedAt);
-
-    if (query.length >= 2) {
-      after(async () => {
-        try {
-          await getDb().insert(analyticsEvents).values({
-            id: `evt_${crypto.randomUUID()}`,
-            eventType: "search",
-            entityType: "site",
-            searchQuery: query.slice(0, 160),
-            metadata: {
-              type,
-              totalCount: results.totalCount,
-            },
-          });
-        } catch (err) {
-          console.error("[Search analytics log failed]", err);
-        }
+    if (params.query.length < 2) {
+      return apiSuccess({
+        query: params.query,
+        articles: [],
+        opportunities: [],
+        totalCount: 0,
+        limit: params.limit,
+        hasMore: false,
       });
     }
 
-    return apiSuccess(results);
+    const results = await searchContent({
+      query: params.query,
+      contentType: params.contentType,
+      category: params.category,
+      region: params.region,
+      availability: params.availability,
+      limit: params.limit,
+    });
+
+    const serialized = serializePublicSearchResults(results, params.limit);
+
+    metric("search.query", 1, {
+      outcome: serialized.totalCount > 0 ? "hit" : "miss",
+      type: params.contentType,
+    });
+    metric("search.duration_ms", performance.now() - startedAt);
+
+    after(async () => {
+      try {
+        await getDb().insert(analyticsEvents).values({
+          id: `evt_${crypto.randomUUID()}`,
+          eventType: "search",
+          entityType: "site",
+          searchQuery: params.query.slice(0, 160),
+          metadata: {
+            type: params.contentType,
+            totalCount: serialized.totalCount,
+          },
+        });
+      } catch (err) {
+        console.error("[Search analytics log failed]", err);
+      }
+    });
+
+    return apiSuccess(serialized);
   } catch (err) {
     return apiError(err);
   }

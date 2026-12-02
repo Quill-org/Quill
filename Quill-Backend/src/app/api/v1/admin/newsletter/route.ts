@@ -68,14 +68,19 @@ export async function PATCH(request: Request) {
       );
     }
 
-    await getDb()
+    const updated = await getDb()
       .update(newsletterSubscribers)
       .set({
         status: body.status,
         confirmedAt: body.status === "active" ? new Date() : null,
         unsubscribedAt: body.status === "unsubscribed" ? new Date() : null,
       })
-      .where(eq(newsletterSubscribers.id, body.id));
+      .where(eq(newsletterSubscribers.id, body.id))
+      .returning({ id: newsletterSubscribers.id });
+
+    if (updated.length === 0) {
+      throw new ContentServiceError("NOT_FOUND", "Subscriber not found.");
+    }
 
     await logAuditEvent({
       actorUserId: staff.user.id,

@@ -1,23 +1,35 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
+import { ArticleCard } from "@/components/ArticleCard";
+import { ArticleErrorState } from "@/components/ArticleErrorState";
+import { LoadingState } from "@/components/AsyncFeedback";
+import { JsonLd } from "@/components/JsonLd";
+import { MarkdownArticle } from "@/components/MarkdownArticle";
+import { toSafeArticleErrorMessage } from "@/lib/api";
 import { toIsoDateString } from "@/lib/date";
+import { getQuillDataSource } from "@/lib/env";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 import {
   getAllArticles,
-  getArticleBySlug,
-  getRelatedArticles,
+  getArticleDetail,
+  runServiceResult,
 } from "@/services";
-import { ArticleCard } from "@/components/ArticleCard";
-import { JsonLd } from "@/components/JsonLd";
+
+export const dynamic = "force-dynamic";
+export const dynamicParams = true;
 
 interface ArticlePageProps {
   params: Promise<{ slug: string }>;
 }
 
 export async function generateStaticParams() {
+  if (getQuillDataSource() === "api") {
+    return [];
+  }
   const articles = await getAllArticles();
   return articles.map((article) => ({ slug: article.slug }));
 }
@@ -26,9 +38,16 @@ export async function generateMetadata({
   params,
 }: ArticlePageProps): Promise<Metadata> {
   const { slug } = await params;
-  const article = await getArticleBySlug(slug);
-  if (!article) return { title: "Article Not Found" };
+  const result = await runServiceResult(() => getArticleDetail(slug));
 
+  if (!result.ok) {
+    return { title: "Article" };
+  }
+
+  const detail = result.data;
+  if (!detail) return { title: "Article Not Found" };
+
+  const { article } = detail;
   const publishedTime = toIsoDateString(article.publishedAt);
   const articlePath = `/articles/${article.slug}`;
 
@@ -66,15 +85,24 @@ export async function generateMetadata({
   };
 }
 
-export default async function ArticlePage({ params }: ArticlePageProps) {
-  const { slug } = await params;
-  const article = await getArticleBySlug(slug);
+async function ArticleDetailContent({ slug }: { slug: string }) {
+  const result = await runServiceResult(() => getArticleDetail(slug));
 
-  if (!article) {
+  if (!result.ok) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <ArticleErrorState
+          message={toSafeArticleErrorMessage(result.error)}
+        />
+      </div>
+    );
+  }
+
+  if (!result.data) {
     notFound();
   }
 
-  const relatedArticles = await getRelatedArticles(article, 3);
+  const { article, related: relatedArticles } = result.data;
 
   const backHref =
     article.contentType === "news"
@@ -91,6 +119,12 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
 
   const publishedIso = toIsoDateString(article.publishedAt);
   const articleUrl = `${SITE_URL}/articles/${article.slug}`;
+  const absoluteImageUrl = article.image
+    ? /^https?:\/\//i.test(article.image)
+      ? article.image
+      : `${SITE_URL}${article.image}`
+    : undefined;
+
   const articleStructuredData: Record<string, unknown> = {
     "@context": "https://schema.org",
     "@type": article.contentType === "news" ? "NewsArticle" : "Article",
@@ -119,11 +153,14 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
     },
     articleSection: article.category,
     keywords: article.topics.join(", "),
-    ...(article.image ? { image: [`${SITE_URL}${article.image}`] } : {}),
+    ...(absoluteImageUrl ? { image: [absoluteImageUrl] } : {}),
   };
 
+  const hasLegacyBody =
+    article.body.length > 0 || (article.sections && article.sections.length > 0);
+
   return (
-    <article className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-8 sm:pt-12 pb-12">
+    <article>
       <JsonLd data={articleStructuredData} />
       <div className="mx-auto max-w-3xl">
         <Link
@@ -225,21 +262,31 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
           </aside>
         )}
 
-        <div className="mt-8 space-y-6 text-[17px] leading-[1.78] text-[#111827]">
-          {article.body.map((paragraph, idx) => (
-            <p key={idx}>{paragraph}</p>
-          ))}
-
-          {article.sections?.map((section) => (
-            <section key={section.heading} className="pt-4 space-y-5">
-              <h2 className="font-serif text-[25px] sm:text-[28px] font-medium tracking-[-0.02em] text-[#111827] leading-[1.24]">
-                {section.heading}
-              </h2>
-              {section.paragraphs.map((paragraph, idx) => (
+        <div className="mt-8">
+          {article.bodyMarkdown ? (
+            <MarkdownArticle markdown={article.bodyMarkdown} />
+          ) : hasLegacyBody ? (
+            <div className="space-y-6 text-[17px] leading-[1.78] text-[#111827]">
+              {article.body.map((paragraph, idx) => (
                 <p key={idx}>{paragraph}</p>
               ))}
-            </section>
-          ))}
+
+              {article.sections?.map((section) => (
+                <section key={section.heading} className="pt-4 space-y-5">
+                  <h2 className="font-serif text-[25px] sm:text-[28px] font-medium tracking-[-0.02em] text-[#111827] leading-[1.24]">
+                    {section.heading}
+                  </h2>
+                  {section.paragraphs.map((paragraph, idx) => (
+                    <p key={idx}>{paragraph}</p>
+                  ))}
+                </section>
+              ))}
+            </div>
+          ) : (
+            <p className="text-[16px] text-[#6B7280]">
+              The full text for this article is currently unavailable.
+            </p>
+          )}
         </div>
 
         {article.sources && article.sources.length > 0 && (
@@ -304,16 +351,30 @@ export default async function ArticlePage({ params }: ArticlePageProps) {
         )}
       </div>
 
-      <section className="mt-16 pt-10 border-t border-[#E5E7EB]">
-        <h2 className="font-serif text-[26px] font-medium tracking-[-0.02em] text-[#111827]">
-          Continue Reading
-        </h2>
-        <div className="mt-6 grid grid-cols-1 gap-8 md:grid-cols-3">
-          {relatedArticles.map((item) => (
-            <ArticleCard key={item.slug} article={item} variant="dispatch" />
-          ))}
-        </div>
-      </section>
+      {relatedArticles.length > 0 && (
+        <section className="mt-16 pt-10 border-t border-[#E5E7EB]">
+          <h2 className="font-serif text-[26px] font-medium tracking-[-0.02em] text-[#111827]">
+            Continue Reading
+          </h2>
+          <div className="mt-6 grid grid-cols-1 gap-8 md:grid-cols-3">
+            {relatedArticles.map((item) => (
+              <ArticleCard key={item.slug} article={item} variant="dispatch" />
+            ))}
+          </div>
+        </section>
+      )}
     </article>
+  );
+}
+
+export default async function ArticlePage({ params }: ArticlePageProps) {
+  const { slug } = await params;
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-8 sm:pt-12 pb-12">
+      <Suspense fallback={<LoadingState message="Loading article..." />}>
+        <ArticleDetailContent slug={slug} />
+      </Suspense>
+    </div>
   );
 }

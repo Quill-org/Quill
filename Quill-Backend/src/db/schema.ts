@@ -12,16 +12,20 @@ import { user, session, account, verification } from "./auth-schema";
 
 export { user, session, account, verification };
 
-export const authors = pgTable("authors", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  slug: text("slug").notNull().unique(),
-  roleTitle: text("role_title"),
-  bio: text("bio"),
-  avatarUrl: text("avatar_url"),
-  userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const authors = pgTable(
+  "authors",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    roleTitle: text("role_title"),
+    bio: text("bio"),
+    avatarUrl: text("avatar_url"),
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("authors_user_id_idx").on(table.userId)]
+);
 
 export const categories = pgTable("categories", {
   id: text("id").primaryKey(),
@@ -83,6 +87,14 @@ export const contents = pgTable(
   (table) => [
     index("contents_type_status_idx").on(table.contentType, table.status),
     index("contents_published_at_idx").on(table.publishedAt),
+    index("contents_status_published_at_idx").on(table.status, table.publishedAt),
+    index("contents_status_scheduled_for_idx").on(
+      table.status,
+      table.scheduledFor
+    ),
+    index("contents_category_id_idx").on(table.categoryId),
+    index("contents_author_id_idx").on(table.authorId),
+    index("contents_created_by_user_idx").on(table.createdByUserId),
   ]
 );
 
@@ -96,7 +108,10 @@ export const contentTags = pgTable(
       .notNull()
       .references(() => tags.id, { onDelete: "cascade" }),
   },
-  (table) => [primaryKey({ columns: [table.contentId, table.tagId] })]
+  (table) => [
+    primaryKey({ columns: [table.contentId, table.tagId] }),
+    index("content_tags_tag_id_idx").on(table.tagId),
+  ]
 );
 
 export const opportunities = pgTable(
@@ -156,6 +171,9 @@ export const opportunities = pgTable(
   (table) => [
     index("opportunities_type_status_idx").on(table.opportunityType, table.status),
     index("opportunities_deadline_at_idx").on(table.deadlineAt),
+    index("opportunities_status_deadline_idx").on(table.status, table.deadlineAt),
+    index("opportunities_featured_status_idx").on(table.isFeatured, table.status),
+    index("opportunities_created_by_user_idx").on(table.createdByUserId),
   ]
 );
 
@@ -169,45 +187,79 @@ export const opportunityTags = pgTable(
       .notNull()
       .references(() => tags.id, { onDelete: "cascade" }),
   },
-  (table) => [primaryKey({ columns: [table.opportunityId, table.tagId] })]
+  (table) => [
+    primaryKey({ columns: [table.opportunityId, table.tagId] }),
+    index("opportunity_tags_tag_id_idx").on(table.tagId),
+  ]
 );
 
-export const mediaAssets = pgTable("media_assets", {
-  id: text("id").primaryKey(),
-  url: text("url").notNull(),
-  pathname: text("pathname").notNull(),
-  filename: text("filename").notNull(),
-  mimeType: text("mime_type").notNull(),
-  sizeBytes: integer("size_bytes").notNull(),
-  width: integer("width"),
-  height: integer("height"),
-  altText: text("alt_text"),
-  uploadedByUserId: text("uploaded_by_user_id").references(() => user.id, {
-    onDelete: "set null",
-  }),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const mediaAssets = pgTable(
+  "media_assets",
+  {
+    id: text("id").primaryKey(),
+    url: text("url").notNull(),
+    pathname: text("pathname").notNull(),
+    filename: text("filename").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    altText: text("alt_text"),
+    uploadedByUserId: text("uploaded_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("media_assets_created_at_idx").on(table.createdAt),
+    index("media_assets_uploaded_by_idx").on(table.uploadedByUserId),
+  ]
+);
 
-export const newsletterSubscribers = pgTable("newsletter_subscribers", {
-  id: text("id").primaryKey(),
-  email: text("email").notNull().unique(),
-  status: text("status").default("pending").notNull(), // pending | active | unsubscribed
-  confirmationToken: text("confirmation_token").notNull(),
-  unsubscribeToken: text("unsubscribe_token").notNull(),
-  confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
-  unsubscribedAt: timestamp("unsubscribed_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const newsletterSubscribers = pgTable(
+  "newsletter_subscribers",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull().unique(),
+    status: text("status").default("pending").notNull(), // pending | active | unsubscribed
+    confirmationToken: text("confirmation_token").notNull(),
+    confirmationExpiresAt: timestamp("confirmation_expires_at", {
+      withTimezone: true,
+    }),
+    unsubscribeToken: text("unsubscribe_token").notNull(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    unsubscribedAt: timestamp("unsubscribed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("newsletter_subscribers_status_idx").on(table.status),
+    index("newsletter_subscribers_confirmation_token_idx").on(
+      table.confirmationToken
+    ),
+    index("newsletter_subscribers_unsubscribe_token_idx").on(
+      table.unsubscribeToken
+    ),
+  ]
+);
 
-export const contactMessages = pgTable("contact_messages", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  email: text("email").notNull(),
-  subject: text("subject").notNull(),
-  message: text("message").notNull(),
-  status: text("status").default("new").notNull(), // new | read | resolved
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const contactMessages = pgTable(
+  "contact_messages",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    subject: text("subject").notNull(),
+    message: text("message").notNull(),
+    status: text("status").default("new").notNull(), // new | read | resolved
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("contact_messages_status_created_idx").on(
+      table.status,
+      table.createdAt
+    ),
+  ]
+);
 
 export const analyticsEvents = pgTable(
   "analytics_events",
@@ -226,20 +278,38 @@ export const analyticsEvents = pgTable(
       table.eventType,
       table.createdAt
     ),
+    index("analytics_events_type_slug_idx").on(
+      table.eventType,
+      table.entitySlug
+    ),
+    index("analytics_events_type_query_idx").on(
+      table.eventType,
+      table.searchQuery
+    ),
   ]
 );
 
-export const auditLogs = pgTable("audit_logs", {
-  id: text("id").primaryKey(),
-  actorUserId: text("actor_user_id").references(() => user.id, {
-    onDelete: "set null",
-  }),
-  action: text("action").notNull(),
-  entityType: text("entity_type").notNull(),
-  entityId: text("entity_id").notNull(),
-  details: jsonb("details").$type<Record<string, unknown>>().default({}).notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: text("id").primaryKey(),
+    actorUserId: text("actor_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    action: text("action").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id").notNull(),
+    details: jsonb("details").$type<Record<string, unknown>>().default({}).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index("audit_logs_actor_created_idx").on(
+      table.actorUserId,
+      table.createdAt
+    ),
+    index("audit_logs_created_at_idx").on(table.createdAt),
+  ]
+);
 
 export const siteSettings = pgTable("site_settings", {
   key: text("key").primaryKey(),
@@ -250,8 +320,12 @@ export const siteSettings = pgTable("site_settings", {
     .notNull(),
 });
 
-export const rateLimits = pgTable("rate_limits", {
-  key: text("key").primaryKey(),
-  count: integer("count").default(0).notNull(),
-  resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
-});
+export const rateLimits = pgTable(
+  "rate_limits",
+  {
+    key: text("key").primaryKey(),
+    count: integer("count").default(0).notNull(),
+    resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [index("rate_limits_reset_at_idx").on(table.resetAt)]
+);

@@ -1,14 +1,16 @@
-import { sql } from "drizzle-orm";
-import { getDb } from "@/db";
+import { checkDatabaseHealth } from "@/db";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { parseHealthQuery } from "@/lib/validation/public-api";
 import { getSiteSettings } from "@/services/taxonomy.service";
 
 export async function GET(request: Request) {
   try {
-    const url = new URL(request.url);
-    await getDb().execute(sql`SELECT 1`);
+    const { searchParams } = new URL(request.url);
+    const { includeSettings } = parseHealthQuery(searchParams);
 
-    if (url.searchParams.get("settings") === "1") {
+    await checkDatabaseHealth();
+
+    if (includeSettings) {
       const settings = await getSiteSettings();
       return apiSuccess(settings);
     }

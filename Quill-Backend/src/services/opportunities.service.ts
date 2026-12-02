@@ -1,5 +1,6 @@
 import { cache } from "react";
 import type {
+  Opportunity,
   OpportunityQueryParams,
   OpportunityStatus,
   OpportunityType,
@@ -55,3 +56,9 @@ export const getOpportunitiesByStatus = cache(
 export const getOpportunityBySlug = cache(async (slug: string) => {
   return getContentProvider().getOpportunityBySlug(slug);
 });
+
+export const getRelatedOpportunities = cache(
+  async (opportunity: Opportunity, limit = 3) => {
+    return getContentProvider().getRelatedOpportunities(opportunity, limit);
+  }
+);

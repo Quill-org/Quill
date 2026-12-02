@@ -7,6 +7,8 @@ interface NewsSectionProps {
 }
 
 export function NewsSection({ articles }: NewsSectionProps) {
+  if (articles.length === 0) return null;
+
   const featuredNews = articles.filter((item) => Boolean(item.image)).slice(0, 2);
   const dispatchNews = articles.filter((item) => !item.image).slice(0, 3);
 

@@ -1,6 +1,5 @@
-import { apiError, apiSuccess } from "@/lib/api-response";
-import { getArticleBySlug, getRelatedArticles } from "@/services/articles.service";
-import { ContentServiceError } from "@/types/service";
+import { apiError } from "@/lib/api-response";
+import { handlePublicArticleDetail } from "@/lib/public-content-route";
 
 export async function GET(
   request: Request,
@@ -8,19 +7,7 @@ export async function GET(
 ) {
   try {
     const { slug } = await context.params;
-    const article = await getArticleBySlug(slug);
-    if (!article || article.contentType !== "news") {
-      throw new ContentServiceError("NOT_FOUND", "News story not found.");
-    }
-
-    const { searchParams } = new URL(request.url);
-    const includeRelated = searchParams.get("includeRelated");
-    if (includeRelated === "1" || includeRelated === "true") {
-      const related = await getRelatedArticles(article, 3);
-      return apiSuccess({ article, related });
-    }
-
-    return apiSuccess(article);
+    return await handlePublicArticleDetail(request, slug, "news");
   } catch (err) {
     return apiError(err);
   }
