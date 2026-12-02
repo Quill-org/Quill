@@ -3,20 +3,40 @@ import {
   createApiClient,
   isApiError,
   mapBackendArticleDetailPayload,
+  mapBackendCategoriesToFrontend,
+  mapBackendContactResponse,
+  mapBackendDiscoverToFrontend,
+  mapBackendGuidesResponseToFrontend,
   mapBackendHomepageToFrontend,
   mapBackendNewsResponseToFrontend,
+  mapBackendNewsletterResponse,
+  mapBackendOpportunitiesResponseToFrontend,
+  mapBackendOpportunityDetailPayload,
+  mapBackendSearchResponseToFrontend,
+  mapBackendTagsToFrontend,
+  mapBackendTaxonomyToFrontend,
+  validateContactInput,
+  validateNewsletterInput,
   type ApiClientConfig,
 } from "../../lib/api/index.ts";
 import { parseQuillApiUrl } from "../../lib/env.ts";
-import type { Article, Opportunity } from "../../types/content.ts";
+import type { Article, Category, Opportunity, Tag } from "../../types/content.ts";
 import type {
   ArticleDetailData,
   ArticleQueryParams,
+  ContactSubmissionInput,
+  ContactSubmissionResult,
+  DiscoverData,
   HomepageData,
   NewsQueryParams,
+  NewsletterSubscriptionInput,
+  NewsletterSubscriptionResult,
   OpportunityQueryParams,
   SearchQuery,
   SearchResults,
+  TaxonomyData,
+  TaxonomyQueryParams,
+  TaxonomySectionScope,
 } from "../../types/service.ts";
 import type { ContentProvider } from "./types.ts";
 
@@ -126,6 +146,25 @@ export function createApiContentProvider(
         cache: "no-store",
       });
       return mapBackendHomepageToFrontend(payload, "/api/v1/homepage");
+    },
+
+    async getDiscoverData(): Promise<DiscoverData> {
+      assertBackendUrlConfigured(config.baseUrl);
+      const [articlesPayload, opportunitiesPayload] = await Promise.all([
+        client.get<unknown>("/articles", {
+          params: { pageSize: 50 },
+          cache: "no-store",
+        }),
+        client.get<unknown>("/opportunities", {
+          params: { availability: "open", pageSize: 50 },
+          cache: "no-store",
+        }),
+      ]);
+
+      return mapBackendDiscoverToFrontend(
+        articlesPayload,
+        opportunitiesPayload
+      );
     },
 
     async getArticles(_params?: ArticleQueryParams): Promise<Article[]> {
@@ -238,29 +277,235 @@ export function createApiContentProvider(
       return mapBackendNewsResponseToFrontend(payload, "/api/v1/news").items;
     },
 
-    async getGuides(_limit?: number): Promise<Article[]> {
-      void _limit;
-      return pendingCapability("getGuides", "/api/v1/guides");
+    async getGuides(limit?: number): Promise<Article[]> {
+      assertBackendUrlConfigured(config.baseUrl);
+      const pageSize =
+        typeof limit === "number" && Number.isFinite(limit)
+          ? Math.min(50, Math.max(1, Math.floor(limit)))
+          : 50;
+
+      const payload = await client.get<unknown>("/guides", {
+        params: { pageSize },
+        cache: "no-store",
+      });
+      return mapBackendGuidesResponseToFrontend(payload, "/api/v1/guides").items;
     },
 
     async getOpportunities(
-      _params?: OpportunityQueryParams
+      params?: OpportunityQueryParams
     ): Promise<Opportunity[]> {
-      void _params;
-      return pendingCapability("getOpportunities", "/api/v1/opportunities");
+      assertBackendUrlConfigured(config.baseUrl);
+      const pageSize =
+        typeof params?.limit === "number" && Number.isFinite(params.limit)
+          ? Math.min(50, Math.max(1, Math.floor(params.limit)))
+          : 50;
+      const page =
+        typeof params?.page === "number" && Number.isFinite(params.page)
+          ? Math.max(1, Math.floor(params.page))
+          : undefined;
+
+      let availability: "open" | "closing_soon" | "expired" | "all" | undefined;
+      if (params?.status === "closing-soon") {
+        availability = "closing_soon";
+      } else if (params?.status === "closed") {
+        availability = "expired";
+      } else if (params?.status === "open") {
+        availability = "open";
+      } else if (params?.includeClosed === false) {
+        availability = "open";
+      } else if (params?.includeClosed === true) {
+        availability = "all";
+      }
+
+      const typeParam = params?.type
+        ? (params.type.toLowerCase() as
+            | "scholarship"
+            | "fellowship"
+            | "grant"
+            | "internship")
+        : undefined;
+
+      const payload = await client.get<unknown>("/opportunities", {
+        params: {
+          type: typeParam,
+          availability,
+          region: params?.region,
+          sort: params?.sort,
+          page,
+          pageSize,
+        },
+        cache: "no-store",
+      });
+
+      return mapBackendOpportunitiesResponseToFrontend(
+        payload,
+        "/api/v1/opportunities"
+      ).items;
     },
 
-    async getOpportunityBySlug(_slug: string): Promise<Opportunity | null> {
-      void _slug;
-      return pendingCapability(
-        "getOpportunityBySlug",
-        "/api/v1/opportunities/:slug"
+    async getOpportunityBySlug(slug: string): Promise<Opportunity | null> {
+      assertBackendUrlConfigured(config.baseUrl);
+      const trimmedSlug = slug.trim();
+      if (!trimmedSlug) return null;
+
+      const endpoint = `/opportunities/${encodeURIComponent(trimmedSlug)}`;
+      try {
+        const payload = await client.get<unknown>(endpoint, {
+          cache: "no-store",
+        });
+        return mapBackendOpportunityDetailPayload(
+          payload,
+          `/api/v1${endpoint}`
+        );
+      } catch (err) {
+        if (
+          isApiError(err) &&
+          (err.status === 404 ||
+            err.code === "NOT_FOUND" ||
+            (err.status === 400 && err.code === "VALIDATION_ERROR"))
+        ) {
+          return null;
+        }
+        throw err;
+      }
+    },
+
+    async search(params: SearchQuery): Promise<SearchResults> {
+      assertBackendUrlConfigured(config.baseUrl);
+      const trimmedQuery = params.query.trim();
+      if (trimmedQuery.length < 2) {
+        return {
+          articles: [],
+          opportunities: [],
+          totalArticles: 0,
+          totalOpportunities: 0,
+          totalCount: 0,
+          hasMore: false,
+        };
+      }
+
+      const rawLimit =
+        params.limit ??
+        Math.max(params.articleLimit ?? 5, params.opportunityLimit ?? 4);
+      const limit =
+        typeof rawLimit === "number" && Number.isFinite(rawLimit)
+          ? Math.min(24, Math.max(1, Math.floor(rawLimit)))
+          : 12;
+
+      const payload = await client.get<unknown>("/search", {
+        params: {
+          q: trimmedQuery.slice(0, 160),
+          type: params.type,
+          category: params.category,
+          region: params.region,
+          availability: params.availability,
+          limit,
+        },
+        signal: params.signal,
+        cache: "no-store",
+      });
+
+      return mapBackendSearchResponseToFrontend(
+        payload,
+        {
+          articleLimit: params.articleLimit,
+          opportunityLimit: params.opportunityLimit,
+        },
+        "/api/v1/search"
       );
     },
 
-    async search(_params: SearchQuery): Promise<SearchResults> {
-      void _params;
-      return pendingCapability("search", "/api/v1/search");
+    async getCategories(
+      sectionScope?: TaxonomySectionScope
+    ): Promise<Category[]> {
+      assertBackendUrlConfigured(config.baseUrl);
+      const payload = await client.get<unknown>("/taxonomy", {
+        params: {
+          kind: "categories",
+          sectionScope,
+        },
+        cache: "no-store",
+      });
+      return mapBackendCategoriesToFrontend(
+        payload,
+        "/api/v1/taxonomy?kind=categories"
+      );
+    },
+
+    async getTags(): Promise<Tag[]> {
+      assertBackendUrlConfigured(config.baseUrl);
+      const payload = await client.get<unknown>("/taxonomy", {
+        params: { kind: "tags" },
+        cache: "no-store",
+      });
+      return mapBackendTagsToFrontend(payload, "/api/v1/taxonomy?kind=tags");
+    },
+
+    async getTaxonomy(
+      params?: Omit<TaxonomyQueryParams, "kind">
+    ): Promise<TaxonomyData> {
+      assertBackendUrlConfigured(config.baseUrl);
+      const limit =
+        typeof params?.limit === "number" && Number.isFinite(params.limit)
+          ? Math.min(100, Math.max(1, Math.floor(params.limit)))
+          : undefined;
+
+      const payload = await client.get<unknown>("/taxonomy", {
+        params: {
+          kind: "all",
+          sectionScope: params?.sectionScope,
+          limit,
+        },
+        cache: "no-store",
+      });
+      return mapBackendTaxonomyToFrontend(payload, "/api/v1/taxonomy");
+    },
+
+    async submitContactMessage(
+      payload: ContactSubmissionInput
+    ): Promise<ContactSubmissionResult> {
+      assertBackendUrlConfigured(config.baseUrl);
+      const check = validateContactInput(payload);
+      if (!check.valid || !check.data) {
+        throw new ApiError({
+          code: "VALIDATION_ERROR",
+          message: check.message || "Please check all contact form fields.",
+          status: 400,
+          details: { fieldErrors: check.fieldErrors },
+          url: "/api/v1/contact",
+        });
+      }
+
+      const response = await client.post<unknown>("/contact", check.data, {
+        cache: "no-store",
+      });
+      return mapBackendContactResponse(response, "/api/v1/contact");
+    },
+
+    async subscribeNewsletter(
+      payload: NewsletterSubscriptionInput
+    ): Promise<NewsletterSubscriptionResult> {
+      assertBackendUrlConfigured(config.baseUrl);
+      const check = validateNewsletterInput(payload);
+      if (!check.valid || !check.data) {
+        throw new ApiError({
+          code: "VALIDATION_ERROR",
+          message: check.message || "Enter a valid email address.",
+          status: 400,
+          details: { fieldErrors: check.fieldErrors },
+          url: "/api/v1/newsletter/subscribe",
+        });
+      }
+
+      const response = await client.post<unknown>(
+        "/newsletter/subscribe",
+        check.data,
+        { cache: "no-store" }
+      );
+      return mapBackendNewsletterResponse(
+        response,
+        "/api/v1/newsletter/subscribe"
+      );
     },
   };
 }

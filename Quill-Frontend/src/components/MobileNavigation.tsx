@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { PRIMARY_NAV_LINKS } from "@/data/navigation";
+import { useAuth } from "./AuthProvider";
 import { QuillLogo } from "./QuillLogo";
 
 interface MobileNavigationProps {
@@ -19,6 +20,7 @@ export function MobileNavigation({
   onOpenSearch,
 }: MobileNavigationProps) {
   const pathname = usePathname();
+  const { status, user, isMutating, signOutError, signOut } = useAuth();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -102,6 +104,66 @@ export function MobileNavigation({
             })}
           </ul>
         </nav>
+
+        <div className="mt-8 pt-6 border-t border-[#E5E7EB]">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280] mb-3">
+            Reader Account
+          </p>
+          {status === "loading" ? (
+            <p className="text-[14px] text-[#6B7280]">Checking session...</p>
+          ) : status === "authenticated" && user ? (
+            <div className="flex flex-col gap-3">
+              <p className="text-[13px] text-[#6B7280]">
+                Signed in as{" "}
+                <span className="font-medium text-[#111827]">{user.name}</span>
+              </p>
+              <div className="flex flex-wrap gap-3">
+                <Link
+                  href="/account"
+                  onClick={onClose}
+                  className="inline-flex items-center border border-[#111827] bg-[#111827] px-4 py-2 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#2563EB] hover:border-[#2563EB] transition-colors"
+                >
+                  Account Settings
+                </Link>
+                <button
+                  type="button"
+                  disabled={isMutating}
+                  onClick={async () => {
+                    const outcome = await signOut();
+                    if (outcome.ok) {
+                      onClose();
+                    }
+                  }}
+                  className="inline-flex items-center border border-[#E5E7EB] bg-[#FFFFFF] px-4 py-2 text-[13px] font-medium text-[#111827] hover:border-[#111827] disabled:opacity-50 transition-colors"
+                >
+                  Sign out
+                </button>
+              </div>
+              {signOutError && (
+                <p role="alert" className="text-[12px] text-[#991B1B]">
+                  {signOutError}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-3">
+              <Link
+                href="/login"
+                onClick={onClose}
+                className="inline-flex items-center border border-[#111827] bg-[#FFFFFF] px-4 py-2 text-[13px] font-medium text-[#111827] hover:border-[#2563EB] hover:text-[#2563EB] transition-colors"
+              >
+                Sign in
+              </Link>
+              <Link
+                href="/register"
+                onClick={onClose}
+                className="inline-flex items-center border border-[#111827] bg-[#111827] px-4 py-2 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#2563EB] hover:border-[#2563EB] transition-colors"
+              >
+                Create account
+              </Link>
+            </div>
+          )}
+        </div>
 
         <div className="mt-8 pt-6 border-t border-[#E5E7EB]">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6B7280] mb-3">

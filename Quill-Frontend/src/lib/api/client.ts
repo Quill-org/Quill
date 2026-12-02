@@ -191,9 +191,6 @@ export async function apiRequest<TResponse, TBody = unknown>(
     const response = await fetchFn(requestUrl, fetchInit);
     return await parseApiResponse<TResponse>(response, requestUrl);
   } catch (err) {
-    if (err instanceof ApiError) {
-      throw err;
-    }
     if (timedOut) {
       throw new ApiError({
         code: "TIMEOUT_ERROR",
@@ -203,7 +200,19 @@ export async function apiRequest<TResponse, TBody = unknown>(
         cause: err,
       });
     }
-    if (externalSignal?.aborted || isAbortException(err)) {
+    if (externalSignal?.aborted) {
+      throw new ApiError({
+        code: "ABORTED",
+        message: "Request was aborted.",
+        status: null,
+        url: requestUrl,
+        cause: err,
+      });
+    }
+    if (err instanceof ApiError) {
+      throw err;
+    }
+    if (isAbortException(err)) {
       throw new ApiError({
         code: "ABORTED",
         message: "Request was aborted.",

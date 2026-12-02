@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ContactForm } from "@/components/ContactForm";
 import { buildPageMetadata } from "@/lib/site";
 
 export const metadata: Metadata = buildPageMetadata({
@@ -58,10 +59,7 @@ export default function ContactPage() {
         </div>
       </div>
 
-      <p className="mt-8 border border-[#E5E7EB] bg-[#FFFFFF] px-5 py-4 text-[13px] text-[#6B7280]">
-        Note: Direct web submission forms will be enabled once the Quill backend
-        API is connected.
-      </p>
+      <ContactForm />
     </div>
   );
 }

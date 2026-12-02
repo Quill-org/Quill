@@ -1,13 +1,35 @@
 import type { MetadataRoute } from "next";
 import { toIsoDateString } from "@/lib/date";
+import { getQuillDataSource } from "@/lib/env";
 import { SITE_URL } from "@/lib/site";
-import { getAllArticles, getAllOpportunities } from "@/services";
+import {
+  getAllArticles,
+  getAllOpportunities,
+  getDiscoverData,
+  runServiceResult,
+} from "@/services";
+import type { Article, Opportunity } from "@/types/content";
+
+export const dynamic = "force-dynamic";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [articles, opportunities] = await Promise.all([
-    getAllArticles(),
-    getAllOpportunities(),
-  ]);
+  let articles: Article[] = [];
+  let opportunities: Opportunity[] = [];
+
+  if (getQuillDataSource() === "api") {
+    const discoverResult = await runServiceResult(() => getDiscoverData());
+    if (discoverResult.ok) {
+      articles = discoverResult.data.articles;
+      opportunities = discoverResult.data.opportunities;
+    }
+  } else {
+    const [mockArticles, mockOpportunities] = await Promise.all([
+      getAllArticles(),
+      getAllOpportunities(),
+    ]);
+    articles = mockArticles;
+    opportunities = mockOpportunities;
+  }
 
   const staticRoutes: MetadataRoute.Sitemap = [
     {

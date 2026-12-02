@@ -4,6 +4,7 @@ import {
   FOOTER_PUBLICATION_LINKS,
   PRIMARY_NAV_LINKS,
 } from "@/data/navigation";
+import { NewsletterForm } from "./NewsletterForm";
 import { QuillLogo } from "./QuillLogo";
 
 export function Footer() {
@@ -20,6 +21,7 @@ export function Footer() {
               news, verified educational opportunities, and clear practical guides
               for students, researchers, and working professionals.
             </p>
+            <NewsletterForm />
           </div>
 
           <div className="grid grid-cols-2 gap-8 sm:grid-cols-3 md:col-span-7">

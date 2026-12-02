@@ -1,11 +1,14 @@
 import {
   Article,
+  AuthorProfile,
+  Category,
   ContentPlacement,
   ContentType,
   NewsRegion,
   Opportunity,
   OpportunityStatus,
   OpportunityType,
+  Tag,
 } from "./content";
 
 export type AsyncStatus = "idle" | "loading" | "success" | "empty" | "error";
@@ -43,13 +46,31 @@ export interface OpportunityQueryParams {
   type?: OpportunityType;
   status?: OpportunityStatus;
   includeClosed?: boolean;
+  region?: string;
+  sort?: "deadline" | "latest";
+  page?: number;
   limit?: number;
 }
 
 export interface SearchQuery {
   query: string;
+  type?:
+    | "all"
+    | "article"
+    | "news"
+    | "guide"
+    | "discover"
+    | "scholarship"
+    | "grant"
+    | "internship"
+    | "fellowship";
+  category?: string;
+  region?: string;
+  availability?: "open" | "all";
+  limit?: number;
   articleLimit?: number;
   opportunityLimit?: number;
+  signal?: AbortSignal;
 }
 
 export interface SearchResults {
@@ -57,6 +78,54 @@ export interface SearchResults {
   opportunities: Opportunity[];
   totalArticles: number;
   totalOpportunities: number;
+  totalCount?: number;
+  hasMore?: boolean;
+}
+
+export type TaxonomyKind = "all" | "categories" | "tags" | "authors";
+export type TaxonomySectionScope =
+  | "all"
+  | "news"
+  | "article"
+  | "guide"
+  | "discover"
+  | "opportunity";
+
+export interface TaxonomyQueryParams {
+  kind?: TaxonomyKind;
+  sectionScope?: TaxonomySectionScope;
+  limit?: number;
+}
+
+export interface TaxonomyData {
+  categories: Category[];
+  tags: Tag[];
+  authors: AuthorProfile[];
+}
+
+export interface ContactSubmissionInput {
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+}
+
+export interface ContactSubmissionResult {
+  id: string;
+  message: string;
+  isMockPreview?: boolean;
+}
+
+export interface NewsletterSubscriptionInput {
+  email: string;
+}
+
+export interface NewsletterSubscriptionResult {
+  accepted: boolean;
+  status: "pending_verification";
+  emailDeliveryConfigured: boolean;
+  message: string;
+  isMockPreview?: boolean;
 }
 
 export interface HomepageData {
@@ -70,4 +139,9 @@ export interface HomepageData {
 export interface ArticleDetailData {
   article: Article;
   related: Article[];
+}
+
+export interface DiscoverData {
+  articles: Article[];
+  opportunities: Opportunity[];
 }

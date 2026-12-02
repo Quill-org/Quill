@@ -45,6 +45,13 @@ function createSpyMockProvider(): ContentProvider & { calledMethods: string[] } 
         guidesArticles: [],
       };
     },
+    async getDiscoverData() {
+      calledMethods.push("getDiscoverData");
+      return {
+        articles: [sampleArticle],
+        opportunities: [],
+      };
+    },
     async getArticles() {
       calledMethods.push("getArticles");
       return [sampleArticle];
@@ -88,6 +95,32 @@ function createSpyMockProvider(): ContentProvider & { calledMethods: string[] } 
         opportunities: [],
         totalArticles: 0,
         totalOpportunities: 0,
+      };
+    },
+    async getCategories() {
+      calledMethods.push("getCategories");
+      return [];
+    },
+    async getTags() {
+      calledMethods.push("getTags");
+      return [];
+    },
+    async getTaxonomy() {
+      calledMethods.push("getTaxonomy");
+      return { categories: [], tags: [], authors: [] };
+    },
+    async submitContactMessage() {
+      calledMethods.push("submitContactMessage");
+      return { id: "mock_1", message: "ok", isMockPreview: true };
+    },
+    async subscribeNewsletter() {
+      calledMethods.push("subscribeNewsletter");
+      return {
+        accepted: true,
+        status: "pending_verification",
+        emailDeliveryConfigured: false,
+        message: "ok",
+        isMockPreview: true,
       };
     },
   };
@@ -213,13 +246,6 @@ test("apiContentProvider conforms to ContentProvider, exposes client, fails expl
   }> = [
     { capability: "getArticles", invoke: () => selected.getArticles() },
     { capability: "getFeaturedArticle", invoke: () => selected.getFeaturedArticle() },
-    { capability: "getGuides", invoke: () => selected.getGuides() },
-    { capability: "getOpportunities", invoke: () => selected.getOpportunities() },
-    {
-      capability: "getOpportunityBySlug",
-      invoke: () => selected.getOpportunityBySlug("opp-slug"),
-    },
-    { capability: "search", invoke: () => selected.search({ query: "climate" }) },
   ];
 
   for (const entry of expectedPendingCalls) {

@@ -50,6 +50,11 @@ export function OpportunitiesFilterView({
             />
           ))}
         </div>
+      ) : opportunities.length === 0 ? (
+        <EmptyState
+          title="No open opportunities right now"
+          description="Verified scholarships, fellowships, grants, and internships will appear here when open."
+        />
       ) : (
         <EmptyState
           title="No opportunities match this category"

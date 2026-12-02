@@ -1,17 +1,44 @@
 import { ALL_ARTICLES } from "@/data/articles";
 import { OPPORTUNITIES } from "@/data/opportunities";
+import {
+  validateContactInput,
+  validateNewsletterInput,
+} from "@/lib/api/contact-newsletter";
 import { toIsoDateString } from "@/lib/date";
-import { Article, Opportunity } from "@/types/content";
+import { ContentServiceError } from "@/services/errors";
+import {
+  Article,
+  AuthorProfile,
+  Category,
+  Opportunity,
+  Tag,
+} from "@/types/content";
 import {
   ArticleDetailData,
   ArticleQueryParams,
+  ContactSubmissionInput,
+  ContactSubmissionResult,
+  DiscoverData,
   HomepageData,
   NewsQueryParams,
+  NewsletterSubscriptionInput,
+  NewsletterSubscriptionResult,
   OpportunityQueryParams,
   SearchQuery,
   SearchResults,
+  TaxonomyData,
+  TaxonomyQueryParams,
+  TaxonomySectionScope,
 } from "@/types/service";
 import { ContentProvider } from "./types";
+
+function slugifyLabel(input: string): string {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
 
 function getPublishedTimestamp(dateLabel: string): number {
   const iso = toIsoDateString(dateLabel);
@@ -44,6 +71,18 @@ export const mockContentProvider: ContentProvider = {
       openOpportunities,
       newsArticles,
       guidesArticles,
+    };
+  },
+
+  async getDiscoverData(): Promise<DiscoverData> {
+    const [articles, opportunities] = await Promise.all([
+      this.getArticles(),
+      this.getOpportunities({ includeClosed: false }),
+    ]);
+
+    return {
+      articles,
+      opportunities,
     };
   },
 
@@ -253,6 +292,131 @@ export const mockContentProvider: ContentProvider = {
       opportunities: matchedOpportunities.slice(0, opportunityLimit),
       totalArticles: matchedArticles.length,
       totalOpportunities: matchedOpportunities.length,
+    };
+  },
+
+  async getCategories(
+    sectionScope?: TaxonomySectionScope
+  ): Promise<Category[]> {
+    const bySlug = new Map<string, Category>();
+    for (const article of ALL_ARTICLES) {
+      const slug = slugifyLabel(article.category);
+      if (!slug || bySlug.has(slug)) continue;
+      const scope =
+        article.contentType === "news" || article.contentType === "guide"
+          ? article.contentType
+          : "all";
+      bySlug.set(slug, {
+        id: `cat_${slug}`,
+        name: article.category,
+        slug,
+        description: null,
+        sectionScope: scope,
+      });
+    }
+
+    const list = Array.from(bySlug.values()).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    if (!sectionScope || sectionScope === "all") {
+      return list;
+    }
+    return list.filter(
+      (cat) => cat.sectionScope === sectionScope || cat.sectionScope === "all"
+    );
+  },
+
+  async getTags(): Promise<Tag[]> {
+    const bySlug = new Map<string, Tag>();
+    for (const article of ALL_ARTICLES) {
+      for (const topic of article.topics) {
+        const slug = slugifyLabel(topic);
+        if (!slug || bySlug.has(slug)) continue;
+        bySlug.set(slug, {
+          id: `tag_${slug}`,
+          name: topic,
+          slug,
+        });
+      }
+    }
+    return Array.from(bySlug.values()).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+  },
+
+  async getTaxonomy(
+    params?: Omit<TaxonomyQueryParams, "kind">
+  ): Promise<TaxonomyData> {
+    const [categories, tags] = await Promise.all([
+      this.getCategories(params?.sectionScope),
+      this.getTags(),
+    ]);
+
+    const authorsBySlug = new Map<string, AuthorProfile>();
+    for (const article of ALL_ARTICLES) {
+      const slug = slugifyLabel(article.author.name);
+      if (!slug || authorsBySlug.has(slug)) continue;
+      authorsBySlug.set(slug, {
+        id: `aut_${slug}`,
+        name: article.author.name,
+        slug,
+        roleTitle: article.author.role,
+        bio: null,
+        avatarUrl: null,
+      });
+    }
+    const authors = Array.from(authorsBySlug.values()).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+    const limit =
+      typeof params?.limit === "number" && params.limit > 0
+        ? params.limit
+        : 100;
+
+    return {
+      categories: categories.slice(0, limit),
+      tags: tags.slice(0, limit),
+      authors: authors.slice(0, limit),
+    };
+  },
+
+  async submitContactMessage(
+    payload: ContactSubmissionInput
+  ): Promise<ContactSubmissionResult> {
+    const check = validateContactInput(payload);
+    if (!check.valid || !check.data) {
+      throw new ContentServiceError(
+        "VALIDATION_ERROR",
+        check.message || "Please check all contact form fields."
+      );
+    }
+
+    return {
+      id: "mock_contact_preview",
+      message:
+        "Preview mode: message validated locally. Connect Quill Backend API (NEXT_PUBLIC_QUILL_DATA_SOURCE=api) to deliver inquiries to the editorial desk.",
+      isMockPreview: true,
+    };
+  },
+
+  async subscribeNewsletter(
+    payload: NewsletterSubscriptionInput
+  ): Promise<NewsletterSubscriptionResult> {
+    const check = validateNewsletterInput(payload);
+    if (!check.valid || !check.data) {
+      throw new ContentServiceError(
+        "VALIDATION_ERROR",
+        check.message || "Enter a valid email address."
+      );
+    }
+
+    return {
+      accepted: true,
+      status: "pending_verification",
+      emailDeliveryConfigured: false,
+      message:
+        "Preview mode: subscription validated locally. Connect Quill Backend API (NEXT_PUBLIC_QUILL_DATA_SOURCE=api) to register subscriptions.",
+      isMockPreview: true,
     };
   },
 };

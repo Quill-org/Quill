@@ -72,13 +72,24 @@ export interface BackendOpportunity {
   summary?: string | null;
   descriptionMarkdown?: string | null;
   eligibilityMarkdown?: string | null;
+  requirementsMarkdown?: string | null;
+  benefitsMarkdown?: string | null;
+  eligibleCountries?: unknown;
   eligibleRegions?: unknown;
+  disciplines?: unknown;
+  degreeLevel?: string | null;
   fundingType?: string | null;
   fundingAmount?: string | null;
+  workMode?: string | null;
+  duration?: string | null;
   location?: string | null;
+  skills?: unknown;
   deadlineType?: string | null;
   deadlineAt?: string | null;
+  sourceUrl?: string | null;
   applicationUrl?: string | null;
+  verificationStatus?: string | null;
+  verifiedAt?: string | null;
   effectiveStatus?: string | null;
   status?: string | null;
 }
@@ -90,6 +101,23 @@ export interface BackendHomepageResponse {
   trendingArticles: BackendArticle[];
   closingSoonOpportunities: BackendOpportunity[];
   featuredOpportunities: BackendOpportunity[];
+}
+
+export interface BackendPaginationMeta {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface BackendPaginatedArticlesResponse {
+  items: BackendArticle[];
+  pagination: BackendPaginationMeta;
+}
+
+export interface BackendPaginatedOpportunitiesResponse {
+  items: BackendOpportunity[];
+  pagination: BackendPaginationMeta;
 }
 
 const LONG_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
@@ -259,6 +287,125 @@ export function assertValidArticleRecord(
     });
   }
   return value as unknown as BackendArticle;
+}
+
+export function validatePaginationMeta(
+  raw: unknown,
+  resourceLabel: string,
+  requestUrl: string
+): BackendPaginationMeta {
+  if (!isRecord(raw)) {
+    throw new ApiError({
+      code: "INVALID_RESPONSE",
+      message: `Unexpected ${resourceLabel} response: pagination metadata is missing or invalid.`,
+      status: null,
+      url: requestUrl,
+    });
+  }
+
+  const { page, pageSize, total, totalPages } = raw;
+  if (
+    typeof page !== "number" ||
+    !Number.isInteger(page) ||
+    page < 1 ||
+    typeof pageSize !== "number" ||
+    !Number.isInteger(pageSize) ||
+    pageSize < 1 ||
+    typeof total !== "number" ||
+    !Number.isInteger(total) ||
+    total < 0 ||
+    typeof totalPages !== "number" ||
+    !Number.isInteger(totalPages) ||
+    totalPages < 0
+  ) {
+    throw new ApiError({
+      code: "INVALID_RESPONSE",
+      message: `Unexpected ${resourceLabel} response: pagination metadata contains invalid bounds.`,
+      status: null,
+      url: requestUrl,
+    });
+  }
+
+  return { page, pageSize, total, totalPages };
+}
+
+export function validateBackendPaginatedArticles(
+  raw: unknown,
+  resourceLabel: string,
+  requestUrl: string
+): BackendPaginatedArticlesResponse {
+  if (!isRecord(raw) || !Array.isArray(raw.items)) {
+    throw new ApiError({
+      code: "INVALID_RESPONSE",
+      message: `Unexpected ${resourceLabel} response format received from backend.`,
+      status: null,
+      url: requestUrl,
+    });
+  }
+
+  const pagination = validatePaginationMeta(
+    raw.pagination,
+    resourceLabel,
+    requestUrl
+  );
+  const items = raw.items.map((item, idx) =>
+    assertValidArticleRecord(item, `items[${idx}]`, requestUrl)
+  );
+
+  return { items, pagination };
+}
+
+export function assertValidOpportunityRecord(
+  value: unknown,
+  fieldPath: string,
+  requestUrl: string
+): BackendOpportunity {
+  if (
+    !isRecord(value) ||
+    typeof value.slug !== "string" ||
+    !value.slug.trim() ||
+    typeof value.title !== "string" ||
+    !value.title.trim()
+  ) {
+    throw new ApiError({
+      code: "INVALID_RESPONSE",
+      message: `Unexpected opportunity structure received in ${fieldPath}.`,
+      status: null,
+      url: requestUrl,
+    });
+  }
+  return value as unknown as BackendOpportunity;
+}
+
+export function validateBackendPaginatedOpportunities(
+  raw: unknown,
+  resourceLabel: string,
+  requestUrl: string
+): BackendPaginatedOpportunitiesResponse {
+  if (!isRecord(raw) || !Array.isArray(raw.items)) {
+    throw new ApiError({
+      code: "INVALID_RESPONSE",
+      message: `Unexpected ${resourceLabel} response format received from backend.`,
+      status: null,
+      url: requestUrl,
+    });
+  }
+
+  const pagination = validatePaginationMeta(
+    raw.pagination,
+    resourceLabel,
+    requestUrl
+  );
+
+  const items = raw.items.map((item, idx) =>
+    assertValidOpportunityRecord(
+      item,
+      `${resourceLabel} response (items[${idx}])`,
+      requestUrl
+    )
+  );
+
+  return { items, pagination };
 }
 
 function assertValidArticleArray(

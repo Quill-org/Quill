@@ -1,16 +1,38 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, Calendar, CheckSquare, MapPin } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Calendar,
+  CheckSquare,
+  MapPin,
+} from "lucide-react";
+import { LoadingState } from "@/components/AsyncFeedback";
+import { MarkdownArticle } from "@/components/MarkdownArticle";
+import { OpportunityErrorState } from "@/components/OpportunityErrorState";
+import { toSafeOpportunityErrorMessage } from "@/lib/api";
 import { toIsoDateString } from "@/lib/date";
+import { getQuillDataSource } from "@/lib/env";
 import { SITE_NAME } from "@/lib/site";
-import { getAllOpportunities, getOpportunityBySlug } from "@/services";
+import {
+  getAllOpportunities,
+  getOpportunityBySlug,
+  runServiceResult,
+} from "@/services";
+
+export const dynamic = "force-dynamic";
+export const dynamicParams = true;
 
 interface OpportunityDetailPageProps {
   params: Promise<{ slug: string }>;
 }
 
 export async function generateStaticParams() {
+  if (getQuillDataSource() === "api") {
+    return [];
+  }
   const opportunities = await getAllOpportunities();
   return opportunities.map((item) => ({ slug: item.slug }));
 }
@@ -19,7 +41,13 @@ export async function generateMetadata({
   params,
 }: OpportunityDetailPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const opportunity = await getOpportunityBySlug(slug);
+  const result = await runServiceResult(() => getOpportunityBySlug(slug));
+
+  if (!result.ok) {
+    return { title: "Opportunity" };
+  }
+
+  const opportunity = result.data;
   if (!opportunity) return { title: "Opportunity Not Found" };
 
   const path = `/opportunities/${opportunity.slug}`;
@@ -45,18 +73,25 @@ export async function generateMetadata({
   };
 }
 
-export default async function OpportunityDetailPage({
-  params,
-}: OpportunityDetailPageProps) {
-  const { slug } = await params;
-  const opportunity = await getOpportunityBySlug(slug);
+async function OpportunityDetailContent({ slug }: { slug: string }) {
+  const result = await runServiceResult(() => getOpportunityBySlug(slug));
 
+  if (!result.ok) {
+    return (
+      <OpportunityErrorState
+        showBackLink
+        message={toSafeOpportunityErrorMessage(result.error)}
+      />
+    );
+  }
+
+  const opportunity = result.data;
   if (!opportunity) {
     notFound();
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 pt-8 sm:pt-12 pb-14">
+    <>
       <Link
         href="/opportunities"
         className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#6B7280] hover:text-[#2563EB] transition-colors"
@@ -122,14 +157,34 @@ export default async function OpportunityDetailPage({
             <h2 className="font-serif text-[24px] font-medium text-[#111827]">
               Program Overview
             </h2>
-            <p className="mt-2 text-[14px] text-[#6B7280]">
-              Eligibility: {opportunity.eligibility}
-            </p>
+            {opportunity.eligibility && (
+              <p className="mt-2 text-[14px] text-[#6B7280]">
+                Eligibility: {opportunity.eligibility}
+              </p>
+            )}
           </div>
 
-          {opportunity.details.map((paragraph, idx) => (
-            <p key={idx}>{paragraph}</p>
-          ))}
+          {opportunity.descriptionMarkdown ? (
+            <MarkdownArticle markdown={opportunity.descriptionMarkdown} />
+          ) : opportunity.details.length > 0 ? (
+            opportunity.details.map((paragraph, idx) => (
+              <p key={idx}>{paragraph}</p>
+            ))
+          ) : (
+            <p className="text-[15px] text-[#6B7280]">
+              Detailed program notes are available on the official application
+              page.
+            </p>
+          )}
+
+          {opportunity.benefitsMarkdown && (
+            <div className="pt-4 border-t border-[#E5E7EB]">
+              <h3 className="font-serif text-[20px] font-medium text-[#111827] mb-3">
+                Funding &amp; Benefits
+              </h3>
+              <MarkdownArticle markdown={opportunity.benefitsMarkdown} />
+            </div>
+          )}
         </div>
 
         <aside className="lg:col-span-5">
@@ -137,14 +192,22 @@ export default async function OpportunityDetailPage({
             <h2 className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[#111827]">
               Application Checklist
             </h2>
-            <ul className="mt-4 space-y-3 text-[14px] leading-relaxed text-[#111827]">
-              {opportunity.applicationChecklist.map((item) => (
-                <li key={item} className="flex items-start gap-2.5">
-                  <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
+
+            {opportunity.applicationChecklist.length > 0 ? (
+              <ul className="mt-4 space-y-3 text-[14px] leading-relaxed text-[#111827]">
+                {opportunity.applicationChecklist.map((item) => (
+                  <li key={item} className="flex items-start gap-2.5">
+                    <CheckSquare className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-4 text-[13px] leading-relaxed text-[#6B7280]">
+                Review full submission requirements directly on the official
+                program portal before applying.
+              </p>
+            )}
 
             <div className="mt-6 pt-5 border-t border-[#E5E7EB]">
               {opportunity.applicationUrl ? (
@@ -159,14 +222,30 @@ export default async function OpportunityDetailPage({
                 </a>
               ) : (
                 <p className="text-[12px] leading-relaxed text-[#6B7280]">
-                  Official external application links will connect here once the
-                  opportunities directory backend is integrated.
+                  No direct external application link has been listed for this
+                  opportunity.
                 </p>
               )}
             </div>
           </div>
         </aside>
       </div>
+    </>
+  );
+}
+
+export default async function OpportunityDetailPage({
+  params,
+}: OpportunityDetailPageProps) {
+  const { slug } = await params;
+
+  return (
+    <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 pt-8 sm:pt-12 pb-14">
+      <Suspense
+        fallback={<LoadingState message="Loading opportunity brief..." />}
+      >
+        <OpportunityDetailContent slug={slug} />
+      </Suspense>
     </div>
   );
 }

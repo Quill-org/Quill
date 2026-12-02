@@ -1,90 +1,26 @@
 import type { Article } from "../../types/content.ts";
-import { ApiError } from "./errors.ts";
 import {
-  assertValidArticleRecord,
   mapBackendArticleToFrontend,
+  validateBackendPaginatedArticles,
   type BackendArticle,
+  type BackendPaginatedArticlesResponse,
+  type BackendPaginationMeta,
 } from "./homepage-mapper.ts";
 
-export interface BackendPaginationMeta {
-  page: number;
-  pageSize: number;
-  total: number;
-  totalPages: number;
-}
+export type { BackendPaginationMeta };
 
-export interface BackendNewsPaginatedResponse {
-  items: BackendArticle[];
-  pagination: BackendPaginationMeta;
-}
+export type BackendNewsPaginatedResponse = BackendPaginatedArticlesResponse;
 
 export interface MappedNewsCollection {
   items: Article[];
   pagination: BackendPaginationMeta;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function validatePaginationMeta(
-  raw: unknown,
-  requestUrl: string
-): BackendPaginationMeta {
-  if (!isRecord(raw)) {
-    throw new ApiError({
-      code: "INVALID_RESPONSE",
-      message: "Unexpected news response: pagination metadata is missing or invalid.",
-      status: null,
-      url: requestUrl,
-    });
-  }
-
-  const { page, pageSize, total, totalPages } = raw;
-  if (
-    typeof page !== "number" ||
-    !Number.isInteger(page) ||
-    page < 1 ||
-    typeof pageSize !== "number" ||
-    !Number.isInteger(pageSize) ||
-    pageSize < 1 ||
-    typeof total !== "number" ||
-    !Number.isInteger(total) ||
-    total < 0 ||
-    typeof totalPages !== "number" ||
-    !Number.isInteger(totalPages) ||
-    totalPages < 0
-  ) {
-    throw new ApiError({
-      code: "INVALID_RESPONSE",
-      message: "Unexpected news response: pagination metadata contains invalid bounds.",
-      status: null,
-      url: requestUrl,
-    });
-  }
-
-  return { page, pageSize, total, totalPages };
-}
-
 export function validateBackendNewsPayload(
   raw: unknown,
   requestUrl = "/api/v1/news"
 ): BackendNewsPaginatedResponse {
-  if (!isRecord(raw) || !Array.isArray(raw.items)) {
-    throw new ApiError({
-      code: "INVALID_RESPONSE",
-      message: "Unexpected news response format received from backend.",
-      status: null,
-      url: requestUrl,
-    });
-  }
-
-  const pagination = validatePaginationMeta(raw.pagination, requestUrl);
-  const items = raw.items.map((item, idx) =>
-    assertValidArticleRecord(item, `items[${idx}]`, requestUrl)
-  );
-
-  return { items, pagination };
+  return validateBackendPaginatedArticles(raw, "news", requestUrl);
 }
 
 /**
@@ -98,7 +34,7 @@ export function mapBackendNewsResponseToFrontend(
   const valid = validateBackendNewsPayload(rawPayload, requestUrl);
 
   const items = valid.items
-    .filter((entry) => entry.contentType === "news")
+    .filter((entry: BackendArticle) => entry.contentType === "news")
     .map(mapBackendArticleToFrontend);
 
   return {

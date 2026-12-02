@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, Search } from "lucide-react";
 import { PRIMARY_NAV_LINKS } from "@/data/navigation";
+import { AuthNavControls } from "./auth/AuthNavControls";
 import { QuillLogo } from "./QuillLogo";
 import { MobileNavigation } from "./MobileNavigation";
 
@@ -74,6 +75,8 @@ export function Navbar() {
               <Search className="h-4 w-4 text-[#111827]" />
               <span className="hidden sm:inline">Search</span>
             </button>
+
+            <AuthNavControls />
 
             <button
               type="button"

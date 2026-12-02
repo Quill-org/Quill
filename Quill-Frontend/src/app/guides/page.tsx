@@ -1,7 +1,14 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
+import { LoadingState } from "@/components/AsyncFeedback";
+import { EmptyState } from "@/components/EmptyState";
+import { GuidesErrorState } from "@/components/GuidesErrorState";
 import { GuidesSection } from "@/components/GuidesSection";
+import { toSafeGuidesErrorMessage } from "@/lib/api";
 import { buildPageMetadata } from "@/lib/site";
-import { getAllGuides } from "@/services";
+import { getAllGuides, runServiceResult } from "@/services";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = buildPageMetadata({
   title: "Guides & Explainers",
@@ -10,9 +17,34 @@ export const metadata: Metadata = buildPageMetadata({
   path: "/guides",
 });
 
-export default async function GuidesPage() {
-  const guides = await getAllGuides();
+async function GuidesContent() {
+  const result = await runServiceResult(() => getAllGuides());
 
+  if (!result.ok) {
+    return (
+      <GuidesErrorState message={toSafeGuidesErrorMessage(result.error)} />
+    );
+  }
+
+  if (result.data.length === 0) {
+    return (
+      <EmptyState
+        title="No published guides yet"
+        description="Practical guides and reference explainers will appear here once published."
+      />
+    );
+  }
+
+  return (
+    <GuidesSection
+      guides={result.data}
+      showHeader={false}
+      labelledBy="guides-page-heading"
+    />
+  );
+}
+
+export default function GuidesPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-10 sm:pt-14 pb-12">
       <header className="border-b border-[#E5E7EB] pb-8">
@@ -31,11 +63,15 @@ export default async function GuidesPage() {
         </p>
       </header>
 
-      <GuidesSection
-        guides={guides}
-        showHeader={false}
-        labelledBy="guides-page-heading"
-      />
+      <Suspense
+        fallback={
+          <div className="pt-8">
+            <LoadingState message="Loading guides and explainers..." />
+          </div>
+        }
+      >
+        <GuidesContent />
+      </Suspense>
     </div>
   );
 }

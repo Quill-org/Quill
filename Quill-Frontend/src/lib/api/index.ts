@@ -43,6 +43,30 @@ export {
   toSafeArticleErrorMessage,
 } from "./article-mapper.ts";
 export {
+  isValidEmailAddress,
+  mapBackendContactResponse,
+  mapBackendNewsletterResponse,
+  toSafeContactErrorMessage,
+  toSafeNewsletterErrorMessage,
+  validateContactInput,
+  validateNewsletterInput,
+  type ContactFieldErrors,
+  type ValidationOutcome,
+} from "./contact-newsletter.ts";
+export {
+  mapBackendDiscoverToFrontend,
+  toSafeDiscoverErrorMessage,
+  validateBackendDiscoverPayloads,
+  type BackendDiscoverPayloads,
+} from "./discover-mapper.ts";
+export {
+  mapBackendGuidesResponseToFrontend,
+  toSafeGuidesErrorMessage,
+  validateBackendGuidesPayload,
+  type BackendGuidesPaginatedResponse,
+  type MappedGuidesCollection,
+} from "./guides-mapper.ts";
+export {
   mapBackendNewsResponseToFrontend,
   toSafeNewsErrorMessage,
   validateBackendNewsPayload,
@@ -51,7 +75,27 @@ export {
   type MappedNewsCollection,
 } from "./news-mapper.ts";
 export {
+  mapBackendOpportunitiesResponseToFrontend,
+  mapBackendOpportunityDetailPayload,
+  mapBackendOpportunityDetailToFrontend,
+  toSafeOpportunityErrorMessage,
+  validateBackendOpportunitiesPayload,
+  type MappedOpportunitiesCollection,
+} from "./opportunities-mapper.ts";
+export {
   parseApiResponse,
   type ApiErrorEnvelope,
   type ApiSuccessEnvelope,
 } from "./response.ts";
+export {
+  mapBackendSearchResponseToFrontend,
+  toSafeSearchErrorMessage,
+  validateBackendSearchPayload,
+  type BackendSearchPayload,
+} from "./search-mapper.ts";
+export {
+  mapBackendCategoriesToFrontend,
+  mapBackendTagsToFrontend,
+  mapBackendTaxonomyToFrontend,
+  toSafeTaxonomyErrorMessage,
+} from "./taxonomy-mapper.ts";

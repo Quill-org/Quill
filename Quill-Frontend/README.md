@@ -47,11 +47,16 @@ All frontend environment configuration is read and validated centrally in [`src/
 
 ### Integrated vs. Pending Capabilities in `apiContentProvider`
 
-- **Integrated (`Steps 4–6`):**
+- **Integrated (`Steps 4–7`):**
   - `getHomepageData()` (`Step 4`) calls `GET /api/v1/homepage`, validates and maps the response via [`src/lib/api/homepage-mapper.ts`](./src/lib/api/homepage-mapper.ts), and surfaces explicit error/empty states without falling back to mock data.
   - `getNews(params?)` (`Step 5`) calls `GET /api/v1/news`, validates and maps `{ items, pagination }` via [`src/lib/api/news-mapper.ts`](./src/lib/api/news-mapper.ts), retains only `news` items, and surfaces explicit error/empty states without falling back to mock data.
   - `getArticleBySlug(slug)`, `getArticleWithRelated(slug)`, and `getRelatedArticles(article, limit)` (`Step 6`) call `GET /api/v1/articles/:slug` (with `?includeRelated=1`), render sanitized editorial Markdown safely via [`src/lib/markdown.ts`](./src/lib/markdown.ts), distinguish `404` not-found from API/network errors, and never fall back to mock data.
-- **Pending (`Step 7+`):** Remaining feature-specific provider methods (`getArticles`, `getFeaturedArticle`, `getGuides`, `getOpportunities`, `getOpportunityBySlug`, `search`) throw a typed `PendingApiCapabilityError` (`code: "CAPABILITY_PENDING"`, `status: 501`) until each corresponding frontend route is integrated.
+  - `getGuides(limit?)` (`Step 7`) calls `GET /api/v1/guides`, validates and maps `{ items, pagination }` via [`src/lib/api/guides-mapper.ts`](./src/lib/api/guides-mapper.ts), retains only `guide` items, and surfaces explicit error/empty states without falling back to mock data.
+  - `getDiscoverData()` (`Step 8`) calls `GET /api/v1/articles` and `GET /api/v1/opportunities?availability=open`, validates and maps multi-type editorial archive items (`article`, `news`, `guide`, `discover`) and open opportunities via [`src/lib/api/discover-mapper.ts`](./src/lib/api/discover-mapper.ts), and surfaces explicit error/empty states without falling back to mock data.
+  - `getOpportunities(params?)` & `getOpportunityBySlug(slug)` (`Step 9`) call `GET /api/v1/opportunities` and `GET /api/v1/opportunities/:slug`, validate and map listings and rich Markdown program details/checklists via [`src/lib/api/opportunities-mapper.ts`](./src/lib/api/opportunities-mapper.ts), distinguish `404` not-found from API/network errors, and never fall back to mock data.
+  - `search(params)`, `getCategories(sectionScope?)`, `getTags()`, & `getTaxonomy(params?)` (`Step 10`) integrate `GET /api/v1/search` (with debounced `SearchModal` + `< 2` character short-circuit and `AbortController` cancellation) and `GET /api/v1/taxonomy` via [`src/lib/api/search-mapper.ts`](./src/lib/api/search-mapper.ts) and [`src/lib/api/taxonomy-mapper.ts`](./src/lib/api/taxonomy-mapper.ts).
+  - `submitContactMessage(payload)` & `subscribeNewsletter(payload)` (`Step 11`) integrate `/contact` (`ContactForm`) and footer `NewsletterForm` with `POST /api/v1/contact` and `POST /api/v1/newsletter/subscribe` via [`src/lib/api/contact-newsletter.ts`](./src/lib/api/contact-newsletter.ts), preserving double opt-in pending-verification semantics without exposing confirmation tokens. (Confirmation `/newsletter/confirm` and `/newsletter/unsubscribe` UI pages are not yet added to the frontend; backend `emailDeliveryConfigured` remains `false` until transactional email delivery is configured.)
+- **Pending (`Step 12+`):** Remaining provider methods (`getArticles`, `getFeaturedArticle`) throw a typed `PendingApiCapabilityError` (`code: "CAPABILITY_PENDING"`, `status: 501`) until required by future steps.
 
 ### Switching Back to Mock Mode
 

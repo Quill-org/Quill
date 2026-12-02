@@ -9,6 +9,8 @@ import {
 } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Search, X } from "lucide-react";
+import { isApiError, toSafeSearchErrorMessage } from "@/lib/api";
+import { getQuillDataSource } from "@/lib/env";
 import { searchContent, toServiceError } from "@/services";
 import { AsyncViewState, SearchResults } from "@/types/service";
 
@@ -20,6 +22,8 @@ interface SearchModalProps {
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const SEARCH_DEBOUNCE_MS = 250;
 
 const EMPTY_RESULTS: SearchResults = {
   articles: [],
@@ -33,9 +37,10 @@ export function SearchModal({
   onClose,
   fallbackFocusRef,
 }: SearchModalProps) {
+  const isApiMode = getQuillDataSource() === "api";
   const [query, setQuery] = useState("");
   const [searchState, setSearchState] = useState<AsyncViewState<SearchResults>>({
-    status: "loading",
+    status: isApiMode ? "idle" : "loading",
     data: EMPTY_RESULTS,
     error: null,
   });
@@ -48,14 +53,24 @@ export function SearchModal({
   const handleClose = useCallback(() => {
     shouldRestoreFocusRef.current = true;
     setQuery("");
+    setSearchState({
+      status: isApiMode ? "idle" : "loading",
+      data: EMPTY_RESULTS,
+      error: null,
+    });
     onClose();
-  }, [onClose]);
+  }, [isApiMode, onClose]);
 
   const handleNavigate = useCallback(() => {
     shouldRestoreFocusRef.current = false;
     setQuery("");
+    setSearchState({
+      status: isApiMode ? "idle" : "loading",
+      data: EMPTY_RESULTS,
+      error: null,
+    });
     onClose();
-  }, [onClose]);
+  }, [isApiMode, onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -128,38 +143,59 @@ export function SearchModal({
   useEffect(() => {
     if (!isOpen) return;
 
-    let cancelled = false;
+    const trimmed = query.trim();
+    if (isApiMode && trimmed.length < 2) {
+      return;
+    }
 
-    searchContent({ query, articleLimit: 5, opportunityLimit: 4 })
-      .then((results) => {
-        if (cancelled) return;
-        const isEmpty =
-          results.articles.length === 0 && results.opportunities.length === 0;
-        setSearchState({
-          status: isEmpty ? "empty" : "success",
-          data: results,
-          error: null,
-        });
+    let cancelled = false;
+    const controller = new AbortController();
+    const delayMs = isApiMode ? SEARCH_DEBOUNCE_MS : 0;
+
+    const debounceTimer = setTimeout(() => {
+      searchContent({
+        query,
+        articleLimit: 5,
+        opportunityLimit: 4,
+        signal: controller.signal,
       })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        setSearchState({
-          status: "error",
-          data: EMPTY_RESULTS,
-          error: toServiceError(error),
+        .then((results) => {
+          if (cancelled) return;
+          const isEmpty =
+            results.articles.length === 0 && results.opportunities.length === 0;
+          setSearchState({
+            status: isEmpty ? "empty" : "success",
+            data: results,
+            error: null,
+          });
+        })
+        .catch((error: unknown) => {
+          if (cancelled || (isApiError(error) && error.code === "ABORTED")) {
+            return;
+          }
+          setSearchState({
+            status: "error",
+            data: EMPTY_RESULTS,
+            error: toServiceError(error),
+          });
         });
-      });
+    }, delayMs);
 
     return () => {
       cancelled = true;
+      clearTimeout(debounceTimer);
+      controller.abort();
     };
-  }, [isOpen, query]);
+  }, [isOpen, isApiMode, query]);
 
   if (!isOpen) return null;
 
   const normalized = query.trim();
-  const matchingArticles = searchState.data.articles;
-  const matchingOpportunities = searchState.data.opportunities;
+  const isWaitingForMinQuery = isApiMode && normalized.length < 2;
+  const matchingArticles = isWaitingForMinQuery ? [] : searchState.data.articles;
+  const matchingOpportunities = isWaitingForMinQuery
+    ? []
+    : searchState.data.opportunities;
 
   return (
     <div
@@ -182,12 +218,21 @@ export function SearchModal({
             type="search"
             value={query}
             onChange={(e) => {
-              setQuery(e.target.value);
-              setSearchState((prev) => ({
-                ...prev,
-                status: "loading",
-                error: null,
-              }));
+              const nextValue = e.target.value;
+              setQuery(nextValue);
+              if (isApiMode && nextValue.trim().length < 2) {
+                setSearchState({
+                  status: "idle",
+                  data: EMPTY_RESULTS,
+                  error: null,
+                });
+              } else {
+                setSearchState((prev) => ({
+                  ...prev,
+                  status: "loading",
+                  error: null,
+                }));
+              }
             }}
             placeholder="Search news, fellowships, scholarships, guides..."
             className="w-full bg-transparent text-[15px] text-[#111827] placeholder:text-[#6B7280] focus:outline-none"
@@ -204,13 +249,21 @@ export function SearchModal({
         </div>
 
         <div className="max-h-[65vh] overflow-y-auto divide-y divide-[#E5E7EB]">
-          {searchState.status === "error" ? (
-            <div className="p-5">
+          {searchState.status === "error" && !isWaitingForMinQuery ? (
+            <div className="p-5" role="alert">
               <p className="text-[14px] text-[#111827] font-medium">
                 Search is temporarily unavailable
               </p>
               <p className="mt-1 text-[13px] text-[#6B7280]">
-                {searchState.error?.message}
+                {toSafeSearchErrorMessage(searchState.error ?? {})}
+              </p>
+            </div>
+          ) : isWaitingForMinQuery ? (
+            <div className="p-5">
+              <p className="text-[14px] text-[#6B7280]">
+                {normalized.length === 0
+                  ? "Type at least 2 characters to search articles, dispatches, guides, and opportunities."
+                  : "Enter one more character (minimum 2 characters) to search."}
               </p>
             </div>
           ) : (
@@ -321,7 +374,11 @@ export function SearchModal({
         </div>
 
         <div className="border-t border-[#E5E7EB] bg-[#FFFFFF] px-4 sm:px-5 py-2.5 flex items-center justify-between text-[12px] text-[#6B7280]">
-          <span>Local index preview (frontend placeholder)</span>
+          <span>
+            {isApiMode
+              ? "Live editorial archive search"
+              : "Local index preview (frontend placeholder)"}
+          </span>
           <span>Press Esc to close</span>
         </div>
       </div>

@@ -21,6 +21,29 @@ export interface Author {
   role: string;
 }
 
+export interface Category {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  sectionScope: string;
+}
+
+export interface Tag {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface AuthorProfile {
+  id: string;
+  name: string;
+  slug: string;
+  roleTitle: string | null;
+  bio: string | null;
+  avatarUrl: string | null;
+}
+
 export interface ArticleSection {
   heading: string;
   paragraphs: string[];
@@ -73,8 +96,13 @@ export interface Opportunity {
   funding?: string;
   eligibility: string;
   applicationUrl?: string;
+  sourceUrl?: string;
   summary: string;
   details: string[];
+  descriptionMarkdown?: string;
+  benefitsMarkdown?: string;
+  workMode?: string;
+  duration?: string;
   applicationChecklist: string[];
 }
 

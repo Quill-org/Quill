@@ -1,3 +1,4 @@
+import { cache } from "react";
 import {
   Opportunity,
   OpportunityStatus,
@@ -31,8 +32,8 @@ export async function getOpportunitiesByStatus(
   return getContentProvider().getOpportunities({ status });
 }
 
-export async function getOpportunityBySlug(
-  slug: string
-): Promise<Opportunity | null> {
-  return getContentProvider().getOpportunityBySlug(slug);
-}
+export const getOpportunityBySlug = cache(
+  async (slug: string): Promise<Opportunity | null> => {
+    return getContentProvider().getOpportunityBySlug(slug);
+  }
+);

@@ -407,4 +407,29 @@ test("handles network failures, request timeouts, and external abort signals dis
     (err: unknown) =>
       isApiError(err) && err.code === "ABORTED" && err.isTimeout === false
   );
+
+  // Timeout firing during response.text() body streaming must classify as TIMEOUT_ERROR
+  await assert.rejects(
+    () =>
+      apiRequest("/streaming-timeout", {
+        baseUrl: "http://localhost:4000",
+        timeoutMs: 25,
+        fetchImpl: async (_url, init) =>
+          ({
+            ok: true,
+            status: 200,
+            headers: new Headers({ "Content-Type": "application/json" }),
+            text: () =>
+              new Promise<string>((_resolve, reject) => {
+                init?.signal?.addEventListener("abort", () => {
+                  reject(new DOMException("Aborted during body read", "AbortError"));
+                });
+              }),
+          }) as unknown as Response,
+      }),
+    (err: unknown) =>
+      isApiError(err) &&
+      err.code === "TIMEOUT_ERROR" &&
+      err.isTimeout === true
+  );
 });

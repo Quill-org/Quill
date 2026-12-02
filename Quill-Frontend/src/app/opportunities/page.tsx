@@ -1,7 +1,13 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
+import { LoadingState } from "@/components/AsyncFeedback";
 import { OpportunitiesFilterView } from "@/components/OpportunitiesFilterView";
+import { OpportunityErrorState } from "@/components/OpportunityErrorState";
+import { toSafeOpportunityErrorMessage } from "@/lib/api";
 import { buildPageMetadata } from "@/lib/site";
-import { getOpenOpportunities } from "@/services";
+import { getOpenOpportunities, runServiceResult } from "@/services";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = buildPageMetadata({
   title: "Opportunities",
@@ -10,9 +16,21 @@ export const metadata: Metadata = buildPageMetadata({
   path: "/opportunities",
 });
 
-export default async function OpportunitiesPage() {
-  const openOpportunities = await getOpenOpportunities();
+async function OpportunitiesContent() {
+  const result = await runServiceResult(() => getOpenOpportunities());
 
+  if (!result.ok) {
+    return (
+      <OpportunityErrorState
+        message={toSafeOpportunityErrorMessage(result.error)}
+      />
+    );
+  }
+
+  return <OpportunitiesFilterView opportunities={result.data} />;
+}
+
+export default function OpportunitiesPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-10 sm:pt-14 pb-12">
       <header className="mb-8 max-w-2xl">
@@ -29,7 +47,11 @@ export default async function OpportunitiesPage() {
         </p>
       </header>
 
-      <OpportunitiesFilterView opportunities={openOpportunities} />
+      <Suspense
+        fallback={<LoadingState message="Loading open opportunities..." />}
+      >
+        <OpportunitiesContent />
+      </Suspense>
     </div>
   );
 }

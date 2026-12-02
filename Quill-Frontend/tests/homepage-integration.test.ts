@@ -247,6 +247,12 @@ test("invalid homepage payloads, network failures, and 500s fail explicitly with
         guidesArticles: [],
       };
     },
+    async getDiscoverData() {
+      return {
+        articles: [],
+        opportunities: [],
+      };
+    },
     async getArticles() {
       return [];
     },
@@ -280,6 +286,27 @@ test("invalid homepage payloads, network failures, and 500s fail explicitly with
         opportunities: [],
         totalArticles: 0,
         totalOpportunities: 0,
+      };
+    },
+    async getCategories() {
+      return [];
+    },
+    async getTags() {
+      return [];
+    },
+    async getTaxonomy() {
+      return { categories: [], tags: [], authors: [] };
+    },
+    async submitContactMessage() {
+      return { id: "mock_1", message: "ok", isMockPreview: true };
+    },
+    async subscribeNewsletter() {
+      return {
+        accepted: true,
+        status: "pending_verification",
+        emailDeliveryConfigured: false,
+        message: "ok",
+        isMockPreview: true,
       };
     },
   };
