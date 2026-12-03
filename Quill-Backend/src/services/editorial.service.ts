@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import {
   and,
   asc,
@@ -22,12 +21,19 @@ import {
 } from "@/db/schema";
 import { logAuditEvent } from "@/lib/audit";
 import type { AuthenticatedUserSession } from "@/lib/auth-guards";
-import { validateSafeMarkdown } from "@/lib/markdown";
-import { computePaginationMeta, normalizePagination } from "@/lib/query-helpers";
 import {
-  canTransitionEditorialStatus,
-  type ParsedEditorialQueueQuery,
-} from "@/lib/validation/editorial";
+  executeApproveSubmission,
+  executeArchiveSubmission,
+  executeBeginReview,
+  executePublishSubmission,
+  executeReleaseReview,
+  executeRequestRevisions,
+  executeResubmitDraft,
+  executeSubmitDraft,
+  type EditorialWorkflowPorts,
+} from "@/lib/editorial/workflow-engine";
+import { computePaginationMeta, normalizePagination } from "@/lib/query-helpers";
+import type { ParsedEditorialQueueQuery } from "@/lib/validation/editorial";
 import type { WriterContentType } from "@/lib/validation/writer";
 import { revalidatePublicContent } from "@/services/cache";
 import {
@@ -120,48 +126,6 @@ export interface PaginatedEditorialQueueResult {
     publishedCount: number;
     archivedCount: number;
   };
-}
-
-function assertSubmissionContentReady(content: typeof contents.$inferSelect) {
-  if (content.title.trim().length < 3) {
-    throw new ContentServiceError(
-      "VALIDATION_ERROR",
-      "Submission title must be at least 3 characters before review."
-    );
-  }
-  if (content.summary.trim().length < 10) {
-    throw new ContentServiceError(
-      "VALIDATION_ERROR",
-      "Submission summary must be at least 10 characters before review."
-    );
-  }
-  if (content.bodyMarkdown.trim().length < 20) {
-    throw new ContentServiceError(
-      "VALIDATION_ERROR",
-      "Submission body must be at least 20 characters before review."
-    );
-  }
-  const mdCheck = validateSafeMarkdown(content.bodyMarkdown);
-  if (!mdCheck.valid) {
-    throw new ContentServiceError(
-      "VALIDATION_ERROR",
-      mdCheck.issues[0] ||
-        "Submission Markdown contains unsafe URLs or unsupported HTML."
-    );
-  }
-}
-
-function assertNotSelfReview(
-  content: typeof contents.$inferSelect,
-  actorUserId: string,
-  actionLabel: string
-) {
-  if (content.createdByUserId && content.createdByUserId === actorUserId) {
-    throw new ContentServiceError(
-      "FORBIDDEN",
-      `You cannot ${actionLabel} your own submission.`
-    );
-  }
 }
 
 async function hydrateEditorialSubmissions(
@@ -351,14 +315,58 @@ async function hydrateEditorialSubmissions(
   });
 }
 
-async function getLatestReviewRow(contentId: string) {
-  const rows = await getDb()
-    .select()
-    .from(editorialReviews)
-    .where(eq(editorialReviews.contentId, contentId))
-    .orderBy(desc(editorialReviews.roundNumber))
-    .limit(1);
-  return rows[0] ?? null;
+function createDrizzleWorkflowPorts(): EditorialWorkflowPorts {
+  const db = getDb();
+  return {
+    async loadContentSnapshot(contentId, options) {
+      const conditions = [eq(contents.id, contentId)];
+      if (options?.ownerUserId) {
+        conditions.push(eq(contents.createdByUserId, options.ownerUserId));
+      }
+
+      const rows = await db
+        .select({
+          id: contents.id,
+          slug: contents.slug,
+          title: contents.title,
+          summary: contents.summary,
+          bodyMarkdown: contents.bodyMarkdown,
+          status: contents.status,
+          createdByUserId: contents.createdByUserId,
+        })
+        .from(contents)
+        .where(and(...conditions))
+        .limit(1);
+
+      const current = rows[0];
+      if (!current) return null;
+
+      const latestRounds = await db
+        .select({ reviewerUserId: editorialReviews.reviewerUserId })
+        .from(editorialReviews)
+        .where(eq(editorialReviews.contentId, contentId))
+        .orderBy(desc(editorialReviews.roundNumber))
+        .limit(1);
+
+      return {
+        ...current,
+        latestReviewerUserId: latestRounds[0]?.reviewerUserId ?? null,
+      };
+    },
+    async execute<TRow extends Record<string, unknown>>(query: Parameters<typeof db.execute>[0]) {
+      const res = await db.execute(query);
+      return { rows: (res.rows ?? []) as TRow[] };
+    },
+    logAuditEvent,
+    revalidatePublicPaths: (paths) => revalidatePublicContent(paths),
+  };
+}
+
+function toActor(authSession: AuthenticatedUserSession) {
+  return {
+    userId: authSession.user.id,
+    role: authSession.user.role,
+  };
 }
 
 export async function submitWriterDraft(
@@ -366,76 +374,12 @@ export async function submitWriterDraft(
   draftId: string,
   input: { writerNote?: string | null }
 ): Promise<WriterDraftRecord> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(contents)
-    .where(
-      and(
-        eq(contents.id, draftId),
-        eq(contents.createdByUserId, authSession.user.id)
-      )
-    )
-    .limit(1);
-
-  const current = rows[0];
-  if (!current) {
-    throw new ContentServiceError("NOT_FOUND", "Draft not found.");
-  }
-  if (!canTransitionEditorialStatus(current.status, "submit")) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      current.status === "revision_requested"
-        ? "This entry has requested revisions. Use the resubmit action after updating it."
-        : `Cannot submit content from '${current.status}' status.`
-    );
-  }
-
-  assertSubmissionContentReady(current);
-
-  const latestRound = await getLatestReviewRow(draftId);
-  const nextRoundNumber = (latestRound?.roundNumber ?? 0) + 1;
-  const now = new Date();
-  const reviewId = `edr_${crypto.randomUUID()}`;
-
-  const [updatedRows] = await db.batch([
-    db
-      .update(contents)
-      .set({ status: "submitted" })
-      .where(
-        and(
-          eq(contents.id, draftId),
-          eq(contents.createdByUserId, authSession.user.id),
-          eq(contents.status, "draft")
-        )
-      )
-      .returning({ id: contents.id }),
-    db.insert(editorialReviews).values({
-      id: reviewId,
-      contentId: draftId,
-      roundNumber: nextRoundNumber,
-      writerUserId: authSession.user.id,
-      status: "submitted",
-      writerNote: input.writerNote?.trim() || null,
-      submittedAt: now,
-    }),
-  ]);
-
-  if (!updatedRows[0]) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      "Draft status changed before submission completed."
-    );
-  }
-
-  await logAuditEvent({
-    actorUserId: authSession.user.id,
-    action: "content.submitted",
-    entityType: "content",
-    entityId: draftId,
-    details: { roundNumber: nextRoundNumber },
-  });
-
+  await executeSubmitDraft(
+    createDrizzleWorkflowPorts(),
+    toActor(authSession),
+    draftId,
+    input
+  );
   return getOwnedWriterDraft(authSession.user.id, draftId);
 }
 
@@ -444,74 +388,12 @@ export async function resubmitWriterDraft(
   draftId: string,
   input: { writerNote?: string | null }
 ): Promise<WriterDraftRecord> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(contents)
-    .where(
-      and(
-        eq(contents.id, draftId),
-        eq(contents.createdByUserId, authSession.user.id)
-      )
-    )
-    .limit(1);
-
-  const current = rows[0];
-  if (!current) {
-    throw new ContentServiceError("NOT_FOUND", "Draft not found.");
-  }
-  if (!canTransitionEditorialStatus(current.status, "resubmit")) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      `Only content in 'revision_requested' status can be resubmitted (current status: '${current.status}').`
-    );
-  }
-
-  assertSubmissionContentReady(current);
-
-  const latestRound = await getLatestReviewRow(draftId);
-  const nextRoundNumber = (latestRound?.roundNumber ?? 0) + 1;
-  const now = new Date();
-  const reviewId = `edr_${crypto.randomUUID()}`;
-
-  const [updatedRows] = await db.batch([
-    db
-      .update(contents)
-      .set({ status: "submitted" })
-      .where(
-        and(
-          eq(contents.id, draftId),
-          eq(contents.createdByUserId, authSession.user.id),
-          eq(contents.status, "revision_requested")
-        )
-      )
-      .returning({ id: contents.id }),
-    db.insert(editorialReviews).values({
-      id: reviewId,
-      contentId: draftId,
-      roundNumber: nextRoundNumber,
-      writerUserId: authSession.user.id,
-      status: "submitted",
-      writerNote: input.writerNote?.trim() || null,
-      submittedAt: now,
-    }),
-  ]);
-
-  if (!updatedRows[0]) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      "Content status changed before resubmission completed."
-    );
-  }
-
-  await logAuditEvent({
-    actorUserId: authSession.user.id,
-    action: "content.resubmitted",
-    entityType: "content",
-    entityId: draftId,
-    details: { roundNumber: nextRoundNumber },
-  });
-
+  await executeResubmitDraft(
+    createDrizzleWorkflowPorts(),
+    toActor(authSession),
+    draftId,
+    input
+  );
   return getOwnedWriterDraft(authSession.user.id, draftId);
 }
 
@@ -643,112 +525,11 @@ export async function beginEditorialReview(
   authSession: AuthenticatedUserSession,
   submissionId: string
 ): Promise<EditorialSubmissionRecord> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(contents)
-    .where(and(eq(contents.id, submissionId), ne(contents.status, "draft")))
-    .limit(1);
-
-  const current = rows[0];
-  if (!current) {
-    throw new ContentServiceError(
-      "NOT_FOUND",
-      "Editorial submission not found."
-    );
-  }
-
-  assertNotSelfReview(current, authSession.user.id, "review");
-
-  if (!canTransitionEditorialStatus(current.status, "begin_review")) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      `Cannot begin review from '${current.status}' status.`
-    );
-  }
-
-  const latestRound = await getLatestReviewRow(submissionId);
-  if (
-    current.status === "in_review" &&
-    latestRound?.reviewerUserId &&
-    latestRound.reviewerUserId !== authSession.user.id
-  ) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      "This submission is already claimed for review by another editor."
-    );
-  }
-
-  const now = new Date();
-  if (!latestRound) {
-    const reviewId = `edr_${crypto.randomUUID()}`;
-    const [updatedRows] = await db.batch([
-      db
-        .update(contents)
-        .set({ status: "in_review" })
-        .where(
-          and(
-            eq(contents.id, submissionId),
-            eq(contents.status, current.status)
-          )
-        )
-        .returning({ id: contents.id }),
-      db.insert(editorialReviews).values({
-        id: reviewId,
-        contentId: submissionId,
-        roundNumber: 1,
-        writerUserId: current.createdByUserId ?? null,
-        reviewerUserId: authSession.user.id,
-        status: "in_review",
-        submittedAt: current.createdAt,
-        reviewStartedAt: now,
-      }),
-    ]);
-
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Submission status changed before review started."
-      );
-    }
-  } else {
-    const [updatedRows] = await db.batch([
-      db
-        .update(contents)
-        .set({ status: "in_review" })
-        .where(
-          and(
-            eq(contents.id, submissionId),
-            eq(contents.status, current.status)
-          )
-        )
-        .returning({ id: contents.id }),
-      db
-        .update(editorialReviews)
-        .set({
-          status: "in_review",
-          reviewerUserId: authSession.user.id,
-          reviewStartedAt: latestRound.reviewStartedAt ?? now,
-        })
-        .where(eq(editorialReviews.id, latestRound.id)),
-    ]);
-
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Submission status changed before review started."
-      );
-    }
-  }
-
-  await logAuditEvent({
-    actorUserId: authSession.user.id,
-    action: "editorial.review_started",
-    entityType: "content",
-    entityId: submissionId,
-    details: { fromStatus: current.status },
-  });
-
+  await executeBeginReview(
+    createDrizzleWorkflowPorts(),
+    toActor(authSession),
+    submissionId
+  );
   return getEditorialSubmission(submissionId);
 }
 
@@ -756,85 +537,11 @@ export async function releaseEditorialReview(
   authSession: AuthenticatedUserSession,
   submissionId: string
 ): Promise<EditorialSubmissionRecord> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(contents)
-    .where(and(eq(contents.id, submissionId), ne(contents.status, "draft")))
-    .limit(1);
-
-  const current = rows[0];
-  if (!current) {
-    throw new ContentServiceError(
-      "NOT_FOUND",
-      "Editorial submission not found."
-    );
-  }
-
-  if (!canTransitionEditorialStatus(current.status, "release")) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      `Only submissions in 'in_review' status can be released (current: '${current.status}').`
-    );
-  }
-
-  const latestRound = await getLatestReviewRow(submissionId);
-  if (
-    latestRound?.reviewerUserId &&
-    latestRound.reviewerUserId !== authSession.user.id &&
-    authSession.user.role !== "admin"
-  ) {
-    throw new ContentServiceError(
-      "FORBIDDEN",
-      "Only the assigned reviewer or an administrator can release this review assignment."
-    );
-  }
-
-  if (latestRound) {
-    const [updatedRows] = await db.batch([
-      db
-        .update(contents)
-        .set({ status: "submitted" })
-        .where(
-          and(eq(contents.id, submissionId), eq(contents.status, "in_review"))
-        )
-        .returning({ id: contents.id }),
-      db
-        .update(editorialReviews)
-        .set({
-          status: "submitted",
-          reviewerUserId: null,
-        })
-        .where(eq(editorialReviews.id, latestRound.id)),
-    ]);
-
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Submission state changed before release completed."
-      );
-    }
-  } else {
-    const updatedRows = await db
-      .update(contents)
-      .set({ status: "submitted" })
-      .where(and(eq(contents.id, submissionId), eq(contents.status, "in_review")))
-      .returning({ id: contents.id });
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Submission state changed before release completed."
-      );
-    }
-  }
-
-  await logAuditEvent({
-    actorUserId: authSession.user.id,
-    action: "editorial.review_released",
-    entityType: "content",
-    entityId: submissionId,
-  });
-
+  await executeReleaseReview(
+    createDrizzleWorkflowPorts(),
+    toActor(authSession),
+    submissionId
+  );
   return getEditorialSubmission(submissionId);
 }
 
@@ -843,115 +550,12 @@ export async function requestEditorialRevisions(
   submissionId: string,
   input: { feedback: string; internalNotes?: string | null }
 ): Promise<EditorialSubmissionRecord> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(contents)
-    .where(and(eq(contents.id, submissionId), ne(contents.status, "draft")))
-    .limit(1);
-
-  const current = rows[0];
-  if (!current) {
-    throw new ContentServiceError(
-      "NOT_FOUND",
-      "Editorial submission not found."
-    );
-  }
-
-  assertNotSelfReview(current, authSession.user.id, "request revisions on");
-
-  if (!canTransitionEditorialStatus(current.status, "request_revision")) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      `Begin reviewing this submission before requesting revisions (current status: '${current.status}').`
-    );
-  }
-
-  const latestRound = await getLatestReviewRow(submissionId);
-  if (
-    latestRound?.reviewerUserId &&
-    latestRound.reviewerUserId !== authSession.user.id &&
-    authSession.user.role !== "admin"
-  ) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      "This submission is assigned to another editor."
-    );
-  }
-
-  const now = new Date();
-  const cleanFeedback = input.feedback.trim();
-  const cleanInternal = input.internalNotes?.trim() || null;
-
-  if (latestRound) {
-    const [updatedRows] = await db.batch([
-      db
-        .update(contents)
-        .set({ status: "revision_requested" })
-        .where(
-          and(eq(contents.id, submissionId), eq(contents.status, "in_review"))
-        )
-        .returning({ id: contents.id }),
-      db
-        .update(editorialReviews)
-        .set({
-          status: "revision_requested",
-          reviewerUserId: authSession.user.id,
-          feedback: cleanFeedback,
-          internalNotes: cleanInternal,
-          reviewStartedAt: latestRound.reviewStartedAt ?? now,
-          reviewedAt: now,
-        })
-        .where(eq(editorialReviews.id, latestRound.id)),
-    ]);
-
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Submission state changed before revision request completed."
-      );
-    }
-  } else {
-    const reviewId = `edr_${crypto.randomUUID()}`;
-    const [updatedRows] = await db.batch([
-      db
-        .update(contents)
-        .set({ status: "revision_requested" })
-        .where(
-          and(eq(contents.id, submissionId), eq(contents.status, "in_review"))
-        )
-        .returning({ id: contents.id }),
-      db.insert(editorialReviews).values({
-        id: reviewId,
-        contentId: submissionId,
-        roundNumber: 1,
-        writerUserId: current.createdByUserId ?? null,
-        reviewerUserId: authSession.user.id,
-        status: "revision_requested",
-        feedback: cleanFeedback,
-        internalNotes: cleanInternal,
-        submittedAt: current.createdAt,
-        reviewStartedAt: now,
-        reviewedAt: now,
-      }),
-    ]);
-
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Submission state changed before revision request completed."
-      );
-    }
-  }
-
-  await logAuditEvent({
-    actorUserId: authSession.user.id,
-    action: "editorial.revisions_requested",
-    entityType: "content",
-    entityId: submissionId,
-    details: { roundNumber: latestRound?.roundNumber ?? 1 },
-  });
-
+  await executeRequestRevisions(
+    createDrizzleWorkflowPorts(),
+    toActor(authSession),
+    submissionId,
+    input
+  );
   return getEditorialSubmission(submissionId);
 }
 
@@ -960,119 +564,12 @@ export async function approveEditorialSubmission(
   submissionId: string,
   input: { feedback?: string | null; internalNotes?: string | null }
 ): Promise<EditorialSubmissionRecord> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(contents)
-    .where(and(eq(contents.id, submissionId), ne(contents.status, "draft")))
-    .limit(1);
-
-  const current = rows[0];
-  if (!current) {
-    throw new ContentServiceError(
-      "NOT_FOUND",
-      "Editorial submission not found."
-    );
-  }
-
-  assertNotSelfReview(current, authSession.user.id, "approve");
-
-  if (!canTransitionEditorialStatus(current.status, "approve")) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      `Begin reviewing this submission before approving it (current status: '${current.status}').`
-    );
-  }
-
-  assertSubmissionContentReady(current);
-
-  const latestRound = await getLatestReviewRow(submissionId);
-  if (
-    latestRound?.reviewerUserId &&
-    latestRound.reviewerUserId !== authSession.user.id &&
-    authSession.user.role !== "admin"
-  ) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      "This submission is assigned to another editor."
-    );
-  }
-
-  const now = new Date();
-  const cleanFeedback = input.feedback?.trim() || null;
-  const cleanInternal = input.internalNotes?.trim() || null;
-
-  if (latestRound) {
-    const [updatedRows] = await db.batch([
-      db
-        .update(contents)
-        .set({ status: "approved" })
-        .where(
-          and(eq(contents.id, submissionId), eq(contents.status, "in_review"))
-        )
-        .returning({ id: contents.id }),
-      db
-        .update(editorialReviews)
-        .set({
-          status: "approved",
-          reviewerUserId: latestRound.reviewerUserId ?? authSession.user.id,
-          approvedByUserId: authSession.user.id,
-          feedback: cleanFeedback ?? latestRound.feedback,
-          internalNotes: cleanInternal ?? latestRound.internalNotes,
-          reviewStartedAt: latestRound.reviewStartedAt ?? now,
-          reviewedAt: now,
-        })
-        .where(eq(editorialReviews.id, latestRound.id)),
-    ]);
-
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Submission state changed before approval completed."
-      );
-    }
-  } else {
-    const reviewId = `edr_${crypto.randomUUID()}`;
-    const [updatedRows] = await db.batch([
-      db
-        .update(contents)
-        .set({ status: "approved" })
-        .where(
-          and(eq(contents.id, submissionId), eq(contents.status, "in_review"))
-        )
-        .returning({ id: contents.id }),
-      db.insert(editorialReviews).values({
-        id: reviewId,
-        contentId: submissionId,
-        roundNumber: 1,
-        writerUserId: current.createdByUserId ?? null,
-        reviewerUserId: authSession.user.id,
-        approvedByUserId: authSession.user.id,
-        status: "approved",
-        feedback: cleanFeedback,
-        internalNotes: cleanInternal,
-        submittedAt: current.createdAt,
-        reviewStartedAt: now,
-        reviewedAt: now,
-      }),
-    ]);
-
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Submission state changed before approval completed."
-      );
-    }
-  }
-
-  await logAuditEvent({
-    actorUserId: authSession.user.id,
-    action: "editorial.approved",
-    entityType: "content",
-    entityId: submissionId,
-    details: { roundNumber: latestRound?.roundNumber ?? 1 },
-  });
-
+  await executeApproveSubmission(
+    createDrizzleWorkflowPorts(),
+    toActor(authSession),
+    submissionId,
+    input
+  );
   return getEditorialSubmission(submissionId);
 }
 
@@ -1080,104 +577,11 @@ export async function publishEditorialSubmission(
   authSession: AuthenticatedUserSession,
   submissionId: string
 ): Promise<EditorialSubmissionRecord> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(contents)
-    .where(and(eq(contents.id, submissionId), ne(contents.status, "draft")))
-    .limit(1);
-
-  const current = rows[0];
-  if (!current) {
-    throw new ContentServiceError(
-      "NOT_FOUND",
-      "Editorial submission not found."
-    );
-  }
-
-  if (
-    authSession.user.role !== "admin" &&
-    current.createdByUserId &&
-    current.createdByUserId === authSession.user.id
-  ) {
-    throw new ContentServiceError(
-      "FORBIDDEN",
-      "Contributors cannot publish their own submissions."
-    );
-  }
-
-  if (!canTransitionEditorialStatus(current.status, "publish")) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      `Only approved submissions can be published (current status: '${current.status}').`
-    );
-  }
-
-  assertSubmissionContentReady(current);
-
-  const now = new Date();
-  const serverPublishedAt = current.publishedAt ?? now;
-  const latestRound = await getLatestReviewRow(submissionId);
-
-  if (latestRound) {
-    const [updatedRows] = await db.batch([
-      db
-        .update(contents)
-        .set({
-          status: "published",
-          publishedAt: serverPublishedAt,
-          scheduledFor: null,
-        })
-        .where(
-          and(eq(contents.id, submissionId), eq(contents.status, "approved"))
-        )
-        .returning({ id: contents.id }),
-      db
-        .update(editorialReviews)
-        .set({
-          status: "published",
-          publishedByUserId: authSession.user.id,
-          publishedAt: serverPublishedAt,
-        })
-        .where(eq(editorialReviews.id, latestRound.id)),
-    ]);
-
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Submission status changed before publishing completed."
-      );
-    }
-  } else {
-    const updatedRows = await db
-      .update(contents)
-      .set({
-        status: "published",
-        publishedAt: serverPublishedAt,
-        scheduledFor: null,
-      })
-      .where(
-        and(eq(contents.id, submissionId), eq(contents.status, "approved"))
-      )
-      .returning({ id: contents.id });
-
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Submission status changed before publishing completed."
-      );
-    }
-  }
-
-  revalidatePublicContent([`/articles/${current.slug}`]);
-  await logAuditEvent({
-    actorUserId: authSession.user.id,
-    action: "editorial.published",
-    entityType: "content",
-    entityId: submissionId,
-    details: { slug: current.slug },
-  });
-
+  await executePublishSubmission(
+    createDrizzleWorkflowPorts(),
+    toActor(authSession),
+    submissionId
+  );
   return getEditorialSubmission(submissionId);
 }
 
@@ -1185,75 +589,10 @@ export async function archiveEditorialSubmission(
   authSession: AuthenticatedUserSession,
   submissionId: string
 ): Promise<EditorialSubmissionRecord> {
-  const db = getDb();
-  const rows = await db
-    .select()
-    .from(contents)
-    .where(and(eq(contents.id, submissionId), ne(contents.status, "draft")))
-    .limit(1);
-
-  const current = rows[0];
-  if (!current) {
-    throw new ContentServiceError(
-      "NOT_FOUND",
-      "Editorial submission not found."
-    );
-  }
-
-  if (!canTransitionEditorialStatus(current.status, "archive")) {
-    throw new ContentServiceError(
-      "CONFLICT",
-      `Only published content can be archived (current status: '${current.status}').`
-    );
-  }
-
-  const latestRound = await getLatestReviewRow(submissionId);
-  if (latestRound) {
-    const [updatedRows] = await db.batch([
-      db
-        .update(contents)
-        .set({ status: "archived" })
-        .where(
-          and(eq(contents.id, submissionId), eq(contents.status, "published"))
-        )
-        .returning({ id: contents.id }),
-      db
-        .update(editorialReviews)
-        .set({ status: "archived" })
-        .where(eq(editorialReviews.id, latestRound.id)),
-    ]);
-
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Content status changed before archiving completed."
-      );
-    }
-  } else {
-    const updatedRows = await db
-      .update(contents)
-      .set({ status: "archived" })
-      .where(
-        and(eq(contents.id, submissionId), eq(contents.status, "published"))
-      )
-      .returning({ id: contents.id });
-
-    if (!updatedRows[0]) {
-      throw new ContentServiceError(
-        "CONFLICT",
-        "Content status changed before archiving completed."
-      );
-    }
-  }
-
-  revalidatePublicContent([`/articles/${current.slug}`]);
-  await logAuditEvent({
-    actorUserId: authSession.user.id,
-    action: "editorial.archived",
-    entityType: "content",
-    entityId: submissionId,
-    details: { slug: current.slug },
-  });
-
+  await executeArchiveSubmission(
+    createDrizzleWorkflowPorts(),
+    toActor(authSession),
+    submissionId
+  );
   return getEditorialSubmission(submissionId);
 }
