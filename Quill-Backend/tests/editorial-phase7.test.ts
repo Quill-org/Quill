@@ -310,7 +310,10 @@ test("Phase 7: routes, service invariants, schedule route, and public provider p
     path.resolve(process.cwd(), "src/app/api/v1/admin/content/[id]/route.ts"),
     "utf8"
   );
-  assert.match(adminContentRoute, /requireStaffApiSession\(request,\s*"admin"\)/);
+  assert.match(
+    adminContentRoute,
+    /(requireStaffApiSession\(request,\s*"admin"\)|requireAdminApiSession\()/
+  );
 
   // Public provider enforces published status strictly
   const dbProvider = fs.readFileSync(

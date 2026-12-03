@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Search, X } from "lucide-react";
 import { PRIMARY_NAV_LINKS } from "@/data/navigation";
+import { isAuthorizedAdminRole } from "@/lib/admin";
 import { isAuthorizedEditorialRole } from "@/lib/editorial";
 import { useAuth } from "./AuthProvider";
 import { QuillLogo } from "./QuillLogo";
@@ -120,6 +121,15 @@ export function MobileNavigation({
                 <span className="font-medium text-[#111827]">{user.name}</span>
               </p>
               <div className="flex flex-wrap gap-3">
+                {isAuthorizedAdminRole(user.role) && (
+                  <Link
+                    href="/admin"
+                    onClick={onClose}
+                    className="inline-flex items-center border border-[#111827] bg-[#111827] px-4 py-2 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#2563EB] hover:border-[#2563EB] transition-colors"
+                  >
+                    Admin Desk
+                  </Link>
+                )}
                 {isAuthorizedEditorialRole(user.role) && (
                   <Link
                     href="/editorial"

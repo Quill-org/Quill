@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getDb } from "@/db";
 import { auditLogs } from "@/db/schema";
+import { sanitizeAuditDetails } from "@/lib/validation/admin";
 
 export async function logAuditEvent(params: {
   actorUserId: string;
@@ -16,7 +17,7 @@ export async function logAuditEvent(params: {
       action: params.action,
       entityType: params.entityType,
       entityId: params.entityId,
-      details: params.details ?? {},
+      details: sanitizeAuditDetails(params.details),
     });
   } catch (err) {
     console.error("[Audit log failed]", err);

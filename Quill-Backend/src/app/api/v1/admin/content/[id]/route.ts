@@ -2,9 +2,12 @@ import { eq } from "drizzle-orm";
 import { metric } from "@vercel/functions";
 import { getDb } from "@/db";
 import { contents, contentTags } from "@/db/schema";
+import {
+  parseAdminMutationJsonBody,
+  requireAdminApiSession,
+} from "@/lib/admin-route-helpers";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { logAuditEvent } from "@/lib/audit";
-import { requireStaffApiSession } from "@/lib/auth-guards";
 import { estimateReadingTime, slugify } from "@/lib/utils";
 import { contentInputSchema } from "@/lib/validation/schemas";
 import { revalidatePublicContent } from "@/services/cache";
@@ -15,7 +18,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    await requireStaffApiSession(request, "admin");
+    await requireAdminApiSession(request, "users:manage");
     const { id } = await context.params;
     const db = getDb();
     const rows = await db
@@ -47,9 +50,13 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const staff = await requireStaffApiSession(request, "admin");
+    const staff = await requireAdminApiSession(request, "users:manage", {
+      prefix: "admin:content:update",
+      limit: 60,
+      windowSeconds: 60,
+    });
     const { id } = await context.params;
-    const body = await request.json();
+    const body = await parseAdminMutationJsonBody(request, 120_000);
     const parsed = contentInputSchema.partial().safeParse(body);
     if (!parsed.success) {
       throw new ContentServiceError(
@@ -73,23 +80,21 @@ export async function PATCH(
     const current = existing[0];
     const nextSlug = input.slug ? slugify(input.slug) : current.slug;
 
-    const nextStatus = input.status ?? current.status;
-    if (
-      input.status === "published" &&
-      current.status !== "approved" &&
-      current.status !== "published"
-    ) {
+    if (input.status !== undefined && input.status !== current.status) {
       throw new ContentServiceError(
         "CONFLICT",
-        "Only approved content can be published through editorial workflow."
+        "Content workflow status cannot be changed directly from admin content editing. Use the editorial review workflow."
       );
     }
-    let nextPublishedAt = current.publishedAt;
-    if (input.publishedAt !== undefined) {
-      nextPublishedAt = input.publishedAt ? new Date(input.publishedAt) : null;
-    } else if (nextStatus === "published" && !current.publishedAt) {
-      nextPublishedAt = new Date();
-    }
+    const nextStatus = current.status;
+    const nextPublishedAt =
+      input.publishedAt !== undefined
+        ? current.status === "published"
+          ? input.publishedAt
+            ? new Date(input.publishedAt)
+            : null
+          : current.publishedAt
+        : current.publishedAt;
 
     const updateContentQuery = db
       .update(contents)
@@ -192,7 +197,11 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const staff = await requireStaffApiSession(request, "admin");
+    const staff = await requireAdminApiSession(request, "users:manage", {
+      prefix: "admin:content:delete",
+      limit: 30,
+      windowSeconds: 60,
+    });
     const { id } = await context.params;
     const db = getDb();
     const existing = await db

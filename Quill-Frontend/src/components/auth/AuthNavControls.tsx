@@ -2,7 +2,14 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ClipboardCheck, LogOut, PenSquare, User } from "lucide-react";
+import {
+  ClipboardCheck,
+  LogOut,
+  PenSquare,
+  ShieldCheck,
+  User,
+} from "lucide-react";
+import { isAuthorizedAdminRole } from "@/lib/admin";
 import { isAuthorizedEditorialRole } from "@/lib/editorial";
 import { useAuth } from "../AuthProvider";
 import { isAuthorizedWriterRole } from "../writer/WriterGuard";
@@ -27,12 +34,27 @@ export function AuthNavControls() {
     const isAccountPage = pathname.startsWith("/account");
     const isWriterPage = pathname.startsWith("/writer");
     const isEditorialPage = pathname.startsWith("/editorial");
+    const isAdminPage = pathname.startsWith("/admin");
     const canWrite = isAuthorizedWriterRole(user.role);
     const canEditQueue = isAuthorizedEditorialRole(user.role);
+    const canAdmin = isAuthorizedAdminRole(user.role);
     const firstName = user.name.trim().split(/\s+/)[0] || "Account";
 
     return (
       <div className="flex items-center gap-2">
+        {canAdmin && (
+          <Link
+            href="/admin"
+            className={`hidden md:inline-flex h-10 items-center gap-1.5 border px-3 text-[13px] font-medium transition-colors ${
+              isAdminPage
+                ? "border-[#111827] bg-[#111827] text-[#FFFFFF]"
+                : "border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] hover:border-[#111827]"
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Admin</span>
+          </Link>
+        )}
         {canEditQueue && (
           <Link
             href="/editorial"
@@ -75,7 +97,7 @@ export function AuthNavControls() {
           onClick={async () => {
             const outcome = await signOut();
             if (!outcome.ok) return;
-            if (isAccountPage || isWriterPage || isEditorialPage) {
+            if (isAccountPage || isWriterPage || isEditorialPage || isAdminPage) {
               router.replace("/login");
             } else {
               router.refresh();

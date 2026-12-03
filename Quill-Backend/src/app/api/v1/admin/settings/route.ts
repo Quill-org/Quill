@@ -3,9 +3,12 @@ import { z } from "zod";
 import { getDb } from "@/db";
 import { siteSettings, user } from "@/db/schema";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import {
+  parseAdminMutationJsonBody,
+  requireAdminApiSession,
+} from "@/lib/admin-route-helpers";
 import { logAuditEvent } from "@/lib/audit";
 import { getAuth } from "@/lib/auth";
-import { requireStaffApiSession } from "@/lib/auth-guards";
 import { revalidatePublicContent } from "@/services/cache";
 import { getSiteSettings } from "@/services/taxonomy.service";
 import { ContentServiceError } from "@/types/service";
@@ -29,22 +32,23 @@ const createStaffSchema = z.object({
 
 export async function GET(request: Request) {
   try {
-    const staff = await requireStaffApiSession(request);
+    const staff = await requireAdminApiSession(request, "settings:manage", {
+      prefix: "admin-settings-read",
+      limit: 120,
+      windowSeconds: 300,
+    });
     const settings = await getSiteSettings();
-    const staffUsers =
-      staff.user.role === "admin"
-        ? await getDb()
-            .select({
-              id: user.id,
-              name: user.name,
-              email: user.email,
-              role: user.role,
-              createdAt: user.createdAt,
-            })
-            .from(user)
-            .where(inArray(user.role, ["admin", "editor"]))
-            .orderBy(desc(user.createdAt))
-        : [];
+    const staffUsers = await getDb()
+      .select({
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        createdAt: user.createdAt,
+      })
+      .from(user)
+      .where(inArray(user.role, ["admin", "editor"]))
+      .orderBy(desc(user.createdAt));
 
     return apiSuccess({ settings, staffUsers, currentRole: staff.user.role });
   } catch (err) {
@@ -54,8 +58,12 @@ export async function GET(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const staff = await requireStaffApiSession(request, "admin");
-    const body = await request.json();
+    const staff = await requireAdminApiSession(request, "settings:manage", {
+      prefix: "admin-settings-update",
+      limit: 30,
+      windowSeconds: 300,
+    });
+    const body = await parseAdminMutationJsonBody(request, 8192);
     const parsed = settingsUpdateSchema.safeParse(body);
     if (!parsed.success) {
       throw new ContentServiceError(
@@ -91,8 +99,12 @@ export async function PATCH(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const staff = await requireStaffApiSession(request, "admin");
-    const body = await request.json();
+    const staff = await requireAdminApiSession(request, "users:manage", {
+      prefix: "admin-staff-create",
+      limit: 20,
+      windowSeconds: 300,
+    });
+    const body = await parseAdminMutationJsonBody(request, 4096);
     const parsed = createStaffSchema.safeParse(body);
     if (!parsed.success) {
       throw new ContentServiceError(

@@ -315,6 +315,12 @@ export const auditLogs = pgTable(
       table.actorUserId,
       table.createdAt
     ),
+    index("audit_logs_action_created_idx").on(table.action, table.createdAt),
+    index("audit_logs_entity_created_idx").on(
+      table.entityType,
+      table.entityId,
+      table.createdAt
+    ),
     index("audit_logs_created_at_idx").on(table.createdAt),
   ]
 );

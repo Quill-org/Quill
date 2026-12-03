@@ -4,9 +4,11 @@ import crypto from "node:crypto";
 import { getDb } from "@/db";
 import { contents, contentTags } from "@/db/schema";
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { requireAdminApiSession } from "@/lib/admin-route-helpers";
 import { logAuditEvent } from "@/lib/audit";
-import { requireStaffApiSession } from "@/lib/auth-guards";
+import { parseJsonBody } from "@/lib/request";
 import { estimateReadingTime, slugify } from "@/lib/utils";
+import { parseAdminContentQuery } from "@/lib/validation/admin";
 import { contentInputSchema } from "@/lib/validation/schemas";
 import { getAllArticles } from "@/services/articles.service";
 import { revalidatePublicContent } from "@/services/cache";
@@ -15,17 +17,30 @@ import type { ContentStatus, ContentType } from "@/types/domain";
 
 export async function GET(request: Request) {
   try {
-    await requireStaffApiSession(request, "admin");
+    await requireAdminApiSession(request, "users:manage", {
+      prefix: "admin-content-list",
+      limit: 120,
+      windowSeconds: 300,
+    });
     const { searchParams } = new URL(request.url);
-    const statusParam = searchParams.get("status");
-    const typeParam = searchParams.get("type");
+    const parsedQuery = parseAdminContentQuery(searchParams);
+    if (!parsedQuery.success) {
+      throw new ContentServiceError(
+        "VALIDATION_ERROR",
+        parsedQuery.message,
+        parsedQuery.details
+      );
+    }
 
     const data = await getAllArticles({
-      status: (statusParam as ContentStatus | "all") || "all",
-      contentType: (typeParam as ContentType) || undefined,
-      query: searchParams.get("q") || undefined,
-      page: Number(searchParams.get("page")) || 1,
-      pageSize: Number(searchParams.get("pageSize")) || 50,
+      status: parsedQuery.data.status as ContentStatus | "all",
+      contentType:
+        parsedQuery.data.type !== "all"
+          ? (parsedQuery.data.type as ContentType)
+          : undefined,
+      query: parsedQuery.data.q,
+      page: parsedQuery.data.page,
+      pageSize: parsedQuery.data.pageSize,
     });
     return apiSuccess(data);
   } catch (err) {
@@ -35,8 +50,12 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const staff = await requireStaffApiSession(request, "admin");
-    const body = await request.json();
+    const staff = await requireAdminApiSession(request, "users:manage", {
+      prefix: "admin-content-create",
+      limit: 30,
+      windowSeconds: 300,
+    });
+    const body = await parseJsonBody(request, 120_000);
     const parsed = contentInputSchema.safeParse(body);
     if (!parsed.success) {
       throw new ContentServiceError(
@@ -47,6 +66,12 @@ export async function POST(request: Request) {
     }
 
     const input = parsed.data;
+    if (input.status !== "draft") {
+      throw new ContentServiceError(
+        "CONFLICT",
+        "New content must be created in 'draft' status and advance through the editorial workflow."
+      );
+    }
     const baseSlug = slugify(input.slug || input.title);
     if (!baseSlug) {
       throw new ContentServiceError(
@@ -68,14 +93,7 @@ export async function POST(request: Request) {
         : baseSlug;
 
     const id = `cnt_${crypto.randomUUID()}`;
-    const publishedAt =
-      input.status === "published"
-        ? input.publishedAt
-          ? new Date(input.publishedAt)
-          : new Date()
-        : input.publishedAt
-          ? new Date(input.publishedAt)
-          : null;
+    const publishedAt = null;
 
     const contentValues = {
       id,
