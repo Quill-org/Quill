@@ -1,4 +1,13 @@
 import crypto from "node:crypto";
+import {
+  isEmailServiceConfigured,
+  resolveFrontendAppUrl,
+} from "./email/config.ts";
+import {
+  sendTransactionalEmail,
+  type EmailDeliveryPorts,
+} from "./email/service.ts";
+import { renderNewsletterConfirmEmailTemplate } from "./email/templates.ts";
 
 export const NEWSLETTER_CONFIRMATION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
@@ -32,11 +41,49 @@ export function buildConsumedTokenPlaceholder(): string {
   return `consumed:${crypto.randomUUID()}`;
 }
 
-/**
- * Transactional email delivery (e.g. Resend/Postmark) is deferred to a later phase.
- * Until configured, confirmation tokens are generated, hashed at rest, and never
- * returned in public API responses.
- */
-export function isEmailDeliveryConfigured(): boolean {
-  return false;
+export function isEmailDeliveryConfigured(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return isEmailServiceConfigured(env);
+}
+
+export async function dispatchNewsletterConfirmationEmail(
+  params: {
+    email: string;
+    rawConfirmationToken: string;
+    unsubscribeToken: string;
+  },
+  ports: EmailDeliveryPorts = {}
+): Promise<{ delivered: boolean; messageId: string | null }> {
+  if (!isEmailDeliveryConfigured(ports.env)) {
+    return { delivered: false, messageId: null };
+  }
+
+  const appUrl = resolveFrontendAppUrl(ports.env);
+  const confirmUrl = `${appUrl}/newsletter/confirm?token=${encodeURIComponent(
+    params.rawConfirmationToken
+  )}`;
+  const unsubscribeUrl = `${appUrl}/newsletter/unsubscribe?token=${encodeURIComponent(
+    params.unsubscribeToken
+  )}`;
+
+  const template = renderNewsletterConfirmEmailTemplate({
+    actionUrl: confirmUrl,
+    unsubscribeUrl,
+    expiresInHours: 24,
+  });
+
+  const sent = await sendTransactionalEmail(
+    {
+      to: params.email,
+      template,
+      category: "newsletter_confirmation",
+    },
+    ports
+  );
+
+  return {
+    delivered: sent.delivered,
+    messageId: sent.messageId,
+  };
 }

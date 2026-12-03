@@ -94,8 +94,16 @@ export {
   type BackendSearchPayload,
 } from "./search-mapper.ts";
 export {
+  mapBackendTaxonomyToFrontend,
   mapBackendCategoriesToFrontend,
   mapBackendTagsToFrontend,
-  mapBackendTaxonomyToFrontend,
   toSafeTaxonomyErrorMessage,
 } from "./taxonomy-mapper.ts";
+export {
+  confirmNewsletterSubscription,
+  unsubscribeNewsletter,
+  validateNewsletterToken,
+  toSafeNewsletterTokenActionErrorMessage,
+  type NewsletterTokenAction,
+  type NewsletterTokenActionResult,
+} from "./newsletter-tokens.ts";

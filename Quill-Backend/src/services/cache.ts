@@ -1,4 +1,5 @@
 import { revalidatePath, revalidateTag } from "next/cache";
+import { triggerFrontendRevalidationWebhook } from "../lib/external/revalidate-webhook.ts";
 
 export const CACHE_TAGS = {
   articles: "quill-articles",
@@ -6,6 +7,8 @@ export const CACHE_TAGS = {
   taxonomy: "quill-taxonomy",
   settings: "quill-settings",
 } as const;
+
+export { triggerFrontendRevalidationWebhook };
 
 export function revalidatePublicContent(paths: string[] = []) {
   try {
@@ -34,18 +37,5 @@ export function revalidatePublicContent(paths: string[] = []) {
     // Revalidation can be a no-op outside Next.js request lifecycle (e.g. CLI scripts)
   }
 
-  const frontendWebhook = process.env.FRONTEND_REVALIDATE_URL?.trim();
-  const secret = process.env.REVALIDATE_SECRET?.trim();
-  if (frontendWebhook && secret) {
-    void fetch(frontendWebhook, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${secret}`,
-      },
-      body: JSON.stringify({ paths }),
-    }).catch(() => {
-      // Non-blocking notification to decoupled frontend
-    });
-  }
+  void triggerFrontendRevalidationWebhook(paths);
 }

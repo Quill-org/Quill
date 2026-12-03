@@ -187,8 +187,18 @@ export function VerifyEmailView() {
             role="status"
             className="mt-4 border border-[#2563EB]/30 bg-[#FAFAF9] p-4 text-[13px] text-[#111827]"
           >
-            <p className="font-medium">Request Submitted</p>
+            <p className="font-medium">
+              {resendResult.emailDeliveryConfigured
+                ? "Verification Email Sent"
+                : "Request Submitted"}
+            </p>
             <p className="mt-1 text-[#6B7280]">{resendResult.message}</p>
+            {!resendResult.emailDeliveryConfigured && !resendResult.isMockPreview && (
+              <p className="mt-2 text-[12px] text-[#6B7280]">
+                Note: Transactional verification email delivery is currently
+                pending backend provider configuration.
+              </p>
+            )}
           </div>
         )}
 

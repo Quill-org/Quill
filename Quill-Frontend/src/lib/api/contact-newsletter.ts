@@ -191,6 +191,8 @@ export function toSafeNewsletterErrorMessage(error: {
       return "Too many subscription attempts recently. Please try again in a few minutes.";
     case "CONFIGURATION_ERROR":
       return "Newsletter subscription is not configured yet.";
+    case "SERVICE_UNAVAILABLE":
+      return "Newsletter confirmation email could not be delivered right now. Please try again shortly.";
     case "TIMEOUT_ERROR":
       return "The subscription request timed out. Please try again shortly.";
     case "NETWORK_ERROR":

@@ -370,13 +370,20 @@ export function createQuillAuthClient(
         });
       }
 
+      const emailDeliveryConfigured =
+        typeof raw.emailDeliveryConfigured === "boolean"
+          ? raw.emailDeliveryConfigured
+          : false;
+
       return {
         user,
         requiresEmailVerification: !user.emailVerified,
-        emailDeliveryConfigured: false,
+        emailDeliveryConfigured,
         message: user.emailVerified
           ? "Your Quill reader account is ready."
-          : "Your registration request was recorded. Email verification is required before signing in; automated verification emails are unavailable while transactional email delivery is pending backend configuration.",
+          : emailDeliveryConfigured
+            ? "Account created. Check your inbox for a verification link before signing in."
+            : "Your registration request was recorded. Email verification is required before signing in; automated verification emails are unavailable while transactional email delivery is pending backend configuration.",
       };
     },
 
@@ -770,7 +777,7 @@ export function createQuillAuthClient(
         };
       }
 
-      await http.post<unknown>(
+      const raw = await http.post<unknown>(
         "/api/auth/send-verification-email",
         {
           email,
@@ -781,11 +788,17 @@ export function createQuillAuthClient(
         }
       );
 
+      const emailDeliveryConfigured =
+        isRecord(raw) && typeof raw.emailDeliveryConfigured === "boolean"
+          ? raw.emailDeliveryConfigured
+          : false;
+
       return {
         accepted: true,
-        emailDeliveryConfigured: false,
-        message:
-          "Verification request submitted. If your account requires verification, automated delivery depends on the backend transactional email provider (currently pending configuration).",
+        emailDeliveryConfigured,
+        message: emailDeliveryConfigured
+          ? "If an unverified account matches that email address, a verification email has been sent to your inbox."
+          : "Verification request submitted. If your account requires verification, automated delivery depends on the backend transactional email provider (currently pending configuration).",
       };
     },
 
@@ -844,7 +857,7 @@ export function createQuillAuthClient(
         };
       }
 
-      await http.post<unknown>(
+      const raw = await http.post<unknown>(
         "/api/auth/request-password-reset",
         {
           email,
@@ -855,11 +868,17 @@ export function createQuillAuthClient(
         }
       );
 
+      const emailDeliveryConfigured =
+        isRecord(raw) && typeof raw.emailDeliveryConfigured === "boolean"
+          ? raw.emailDeliveryConfigured
+          : false;
+
       return {
         accepted: true,
-        emailDeliveryConfigured: false,
-        message:
-          "If an account exists for that email address, a reset request has been registered. Automated reset email delivery requires the backend transactional email provider to be configured.",
+        emailDeliveryConfigured,
+        message: emailDeliveryConfigured
+          ? "If an account exists for that email address, password reset instructions have been sent to your inbox."
+          : "If an account exists for that email address, a reset request has been registered. Automated reset email delivery requires the backend transactional email provider to be configured.",
       };
     },
 

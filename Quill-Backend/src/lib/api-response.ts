@@ -9,6 +9,7 @@ const STATUS_BY_CODE: Record<ServiceError["code"], number> = {
   FORBIDDEN: 403,
   CONFLICT: 409,
   RATE_LIMITED: 429,
+  SERVICE_UNAVAILABLE: 503,
   INTERNAL_ERROR: 500,
 };
 

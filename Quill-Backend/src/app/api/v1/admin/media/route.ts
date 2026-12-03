@@ -1,4 +1,3 @@
-import { del, put } from "@vercel/blob";
 import { desc, eq } from "drizzle-orm";
 import { metric } from "@vercel/functions";
 import crypto from "node:crypto";
@@ -7,6 +6,10 @@ import { mediaAssets } from "@/db/schema";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { logAuditEvent } from "@/lib/audit";
 import { requireStaffApiSession } from "@/lib/auth-guards";
+import {
+  deleteMediaFromBlob,
+  uploadMediaToBlob,
+} from "@/lib/external/blob";
 import { ContentServiceError } from "@/types/service";
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -56,11 +59,7 @@ export async function POST(request: Request) {
 
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-").toLowerCase();
     const pathname = `editorial/${Date.now()}-${safeName}`;
-    const blob = await put(pathname, file, {
-      access: "public",
-      addRandomSuffix: true,
-      contentType: file.type,
-    });
+    const blob = await uploadMediaToBlob({ pathname, file });
 
     const id = `med_${crypto.randomUUID()}`;
     try {
@@ -75,7 +74,7 @@ export async function POST(request: Request) {
         uploadedByUserId: staff.user.id,
       });
     } catch (dbErr) {
-      await del(blob.url).catch(() => {});
+      await deleteMediaFromBlob(blob.url).catch(() => {});
       throw dbErr;
     }
 
@@ -127,7 +126,7 @@ export async function DELETE(request: Request) {
       throw new ContentServiceError("NOT_FOUND", "Media asset not found.");
     }
 
-    await del(rows[0].url);
+    await deleteMediaFromBlob(rows[0].url);
     await db.delete(mediaAssets).where(eq(mediaAssets.id, id));
 
     await logAuditEvent({

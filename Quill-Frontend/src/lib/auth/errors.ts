@@ -69,6 +69,14 @@ export function toSafeAuthErrorMessage(
       return "Too many attempts. Please wait a few minutes and try again.";
     }
 
+    if (
+      error.code === "EMAIL_DELIVERY_FAILED" ||
+      error.code === "SERVICE_UNAVAILABLE" ||
+      error.status === 503
+    ) {
+      return "Transactional email delivery is temporarily unavailable. Please try again shortly.";
+    }
+
     if (error.code === "TIMEOUT_ERROR" || error.code === "NETWORK_ERROR") {
       return "Unable to reach Quill authentication right now. Check your connection and try again.";
     }

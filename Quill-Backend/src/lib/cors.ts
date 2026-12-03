@@ -73,7 +73,16 @@ export function getTrustedAuthOrigins(): string[] {
   const extraTrusted = parseConfiguredOrigins(
     process.env.BETTER_AUTH_TRUSTED_ORIGINS
   );
-  return Array.from(new Set([...getAllowedCorsOrigins(), ...extraTrusted]));
+  const appOrigin = process.env.QUILL_APP_URL
+    ? normalizeOriginEntry(process.env.QUILL_APP_URL)
+    : null;
+  return Array.from(
+    new Set([
+      ...getAllowedCorsOrigins(),
+      ...extraTrusted,
+      ...(appOrigin ? [appOrigin] : []),
+    ])
+  );
 }
 
 export function matchesOriginPattern(origin: string, pattern: string): boolean {

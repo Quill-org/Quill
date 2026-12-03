@@ -8,6 +8,7 @@ export interface ServiceError {
     | "FORBIDDEN"
     | "CONFLICT"
     | "RATE_LIMITED"
+    | "SERVICE_UNAVAILABLE"
     | "INTERNAL_ERROR";
   message: string;
   details?: unknown;

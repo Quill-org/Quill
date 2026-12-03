@@ -1,44 +1,158 @@
+import {
+  buildSafeActionUrl,
+  isEmailServiceConfigured,
+  resolveFrontendAppUrl,
+  validateEmailConfig,
+} from "./email/config.ts";
+import {
+  EmailDeliveryError,
+  sendTransactionalEmail,
+  type EmailDeliveryPorts,
+} from "./email/service.ts";
+import {
+  renderPasswordResetEmailTemplate,
+  renderVerificationEmailTemplate,
+} from "./email/templates.ts";
+
+export interface AuthEmailDispatchPayload {
+  user: { id: string; email: string; name: string };
+  url: string;
+  token: string;
+}
+
 /**
- * Transactional email delivery (verification & password recovery) is intentionally
- * deferred to Phase 9. Until an email provider is integrated, dispatch handlers
- * never expose raw tokens/URLs in logs or public HTTP responses.
+ * Reports whether an active transactional email provider (`resend`, `postmark`,
+ * or `webhook`) is fully configured and validated via environment variables.
  */
-export function isTransactionalEmailConfigured(): boolean {
-  return false;
+export function isTransactionalEmailConfigured(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return isEmailServiceConfigured(env);
 }
 
-export async function dispatchVerificationEmail(
-  data: {
-    user: { id: string; email: string; name: string };
-    url: string;
-    token: string;
-  },
-  _request?: Request
-): Promise<void> {
-  void data.url;
-  void data.token;
-  void _request;
+export function createAuthEmailDispatchers(ports: EmailDeliveryPorts = {}) {
+  async function dispatchVerificationEmailWithPorts(
+    data: AuthEmailDispatchPayload,
+    _request?: Request
+  ): Promise<void> {
+    void data.token;
+    void _request;
 
-  console.info(
-    "[Auth Email] Verification email dispatch skipped: transactional email provider is not configured (deferred to Phase 9).",
-    { userId: data.user.id }
-  );
+    const { readiness } = validateEmailConfig(ports.env);
+    if (readiness.provider === "disabled") {
+      console.info(
+        "[Auth Email] Verification email delivery skipped: transactional email provider is disabled.",
+        { userId: data.user.id }
+      );
+      return;
+    }
+
+    if (!readiness.configured) {
+      console.error(
+        "[Auth Email] Verification email failed: email provider configuration is incomplete.",
+        {
+          userId: data.user.id,
+          provider: readiness.provider,
+          missingFields: readiness.missingFields,
+        }
+      );
+      throw new EmailDeliveryError(
+        "EMAIL_CONFIG_INVALID",
+        "Verification email service is misconfigured on the server.",
+        503
+      );
+    }
+
+    const appUrl = resolveFrontendAppUrl(ports.env);
+    const safeUrl = buildSafeActionUrl(data.url, appUrl, "/verify-email");
+    const template = renderVerificationEmailTemplate({
+      recipientName: data.user.name,
+      actionUrl: safeUrl,
+      expiresInMinutes: 60,
+    });
+
+    const result = await sendTransactionalEmail(
+      {
+        to: data.user.email,
+        template,
+        category: "auth_verification",
+      },
+      ports
+    );
+
+    console.info("[Auth Email] Verification email dispatched.", {
+      userId: data.user.id,
+      provider: result.provider,
+      messageId: result.messageId,
+    });
+  }
+
+  async function dispatchPasswordResetEmailWithPorts(
+    data: AuthEmailDispatchPayload,
+    _request?: Request
+  ): Promise<void> {
+    void data.token;
+    void _request;
+
+    const { readiness } = validateEmailConfig(ports.env);
+    if (readiness.provider === "disabled") {
+      console.info(
+        "[Auth Email] Password reset email delivery skipped: transactional email provider is disabled.",
+        { userId: data.user.id }
+      );
+      return;
+    }
+
+    if (!readiness.configured) {
+      console.error(
+        "[Auth Email] Password reset email failed: email provider configuration is incomplete.",
+        {
+          userId: data.user.id,
+          provider: readiness.provider,
+          missingFields: readiness.missingFields,
+        }
+      );
+      throw new EmailDeliveryError(
+        "EMAIL_CONFIG_INVALID",
+        "Password reset email service is misconfigured on the server.",
+        503
+      );
+    }
+
+    const appUrl = resolveFrontendAppUrl(ports.env);
+    const safeUrl = buildSafeActionUrl(data.url, appUrl, "/reset-password");
+    const template = renderPasswordResetEmailTemplate({
+      recipientName: data.user.name,
+      actionUrl: safeUrl,
+      expiresInMinutes: 60,
+    });
+
+    const result = await sendTransactionalEmail(
+      {
+        to: data.user.email,
+        template,
+        category: "auth_password_reset",
+      },
+      ports
+    );
+
+    console.info("[Auth Email] Password reset email dispatched.", {
+      userId: data.user.id,
+      provider: result.provider,
+      messageId: result.messageId,
+    });
+  }
+
+  return {
+    dispatchVerificationEmail: dispatchVerificationEmailWithPorts,
+    dispatchPasswordResetEmail: dispatchPasswordResetEmailWithPorts,
+  };
 }
 
-export async function dispatchPasswordResetEmail(
-  data: {
-    user: { id: string; email: string; name: string };
-    url: string;
-    token: string;
-  },
-  _request?: Request
-): Promise<void> {
-  void data.url;
-  void data.token;
-  void _request;
+const defaultDispatchers = createAuthEmailDispatchers();
 
-  console.info(
-    "[Auth Email] Password reset email dispatch skipped: transactional email provider is not configured (deferred to Phase 9).",
-    { userId: data.user.id }
-  );
-}
+export const dispatchVerificationEmail =
+  defaultDispatchers.dispatchVerificationEmail;
+
+export const dispatchPasswordResetEmail =
+  defaultDispatchers.dispatchPasswordResetEmail;

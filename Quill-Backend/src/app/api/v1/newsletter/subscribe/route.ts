@@ -5,11 +5,13 @@ import { getDb } from "@/db";
 import { newsletterSubscribers } from "@/db/schema";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import {
+  dispatchNewsletterConfirmationEmail,
   generateNewsletterToken,
   getConfirmationExpiryDate,
   hashNewsletterToken,
   isEmailDeliveryConfigured,
 } from "@/lib/newsletter";
+import { EmailDeliveryError } from "@/lib/email/service";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { parseJsonBody } from "@/lib/request";
 import { newsletterSubscribeSchema } from "@/lib/validation/schemas";
@@ -94,12 +96,30 @@ export async function POST(request: Request) {
       });
     }
 
-    // NOTE: Email delivery (sending `rawConfirmationToken` to `email`) will be wired
-    // in a later phase when a transactional email provider is integrated.
-    // The raw token must NEVER be returned in this HTTP response.
-    void rawConfirmationToken;
+    if (emailDeliveryConfigured) {
+      try {
+        await dispatchNewsletterConfirmationEmail({
+          email,
+          rawConfirmationToken,
+          unsubscribeToken,
+        });
+      } catch (emailErr) {
+        if (emailErr instanceof EmailDeliveryError) {
+          throw new ContentServiceError(
+            "SERVICE_UNAVAILABLE",
+            "Unable to deliver your confirmation email right now. Please try again shortly."
+          );
+        }
+        throw new ContentServiceError(
+          "SERVICE_UNAVAILABLE",
+          "Unable to deliver your confirmation email right now. Please try again shortly."
+        );
+      }
+    }
 
-    metric("newsletter.subscribed", 1, { outcome: "pending" });
+    metric("newsletter.subscribed", 1, {
+      outcome: emailDeliveryConfigured ? "pending_emailed" : "pending",
+    });
     metric("newsletter.duration_ms", performance.now() - startedAt);
 
     return apiSuccess(

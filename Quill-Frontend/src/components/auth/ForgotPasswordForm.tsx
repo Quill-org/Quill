@@ -80,11 +80,19 @@ export function ForgotPasswordForm() {
           <p className="font-medium">
             {result.isMockPreview
               ? "Preview Reset Request Recorded"
-              : "Password Reset Requested"}
+              : result.emailDeliveryConfigured
+                ? "Check Your Inbox"
+                : "Password Reset Requested"}
           </p>
           <p className="mt-1.5 text-[13px] leading-relaxed text-[#6B7280]">
             {result.message}
           </p>
+          {!result.emailDeliveryConfigured && !result.isMockPreview && (
+            <p className="mt-2 text-[12px] leading-relaxed text-[#6B7280]">
+              Note: Transactional password reset emails require the backend
+              email provider to be configured.
+            </p>
+          )}
         </div>
       )}
 
