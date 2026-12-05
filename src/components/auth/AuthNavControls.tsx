@@ -1,0 +1,76 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { LogOut, User } from "lucide-react";
+import { useAuth } from "../AuthProvider";
+
+export function AuthNavControls() {
+  const { status, user, isMutating, requestSignOut } = useAuth();
+  const pathname = usePathname();
+
+  if (status === "loading") {
+    return (
+      <div aria-hidden="true" className="hidden sm:flex items-center gap-2">
+        <span className="h-9 w-24 rounded-[8px] border border-[#E5E7EB] bg-[#FAFAF9]" />
+      </div>
+    );
+  }
+
+  if (status === "authenticated" && user) {
+    const isAccountPage = pathname.startsWith("/account");
+    const firstName = user.name.trim().split(/\s+/)[0] || "Account";
+
+    return (
+      <div className="flex items-center gap-2">
+        <Link
+          href="/account"
+          className={`inline-flex h-9 items-center gap-2 rounded-[8px] border px-3 text-[13px] font-medium transition-colors ${
+            isAccountPage
+              ? "border-[#111827] bg-[#111827] text-[#FFFFFF]"
+              : "border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] hover:border-[#111827]"
+          }`}
+        >
+          <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="max-w-[112px] truncate">{firstName}</span>
+        </Link>
+        <button
+          type="button"
+          onClick={() => requestSignOut()}
+          disabled={isMutating}
+          className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] px-3 text-[13px] text-[#6B7280] hover:border-[#111827] hover:text-[#111827] disabled:opacity-50 transition-colors cursor-pointer"
+          aria-label="Sign out"
+          title="Sign out"
+        >
+          <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="hidden lg:inline">Sign out</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="hidden sm:flex items-center gap-2">
+      <Link
+        href="/login"
+        className={`inline-flex h-9 items-center rounded-[8px] border px-3 text-[13px] font-medium transition-colors ${
+          pathname === "/login"
+            ? "border-[#111827] bg-[#111827] text-[#FFFFFF]"
+            : "border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] hover:border-[#111827]"
+        }`}
+      >
+        Sign in
+      </Link>
+      <Link
+        href="/register"
+        className={`hidden lg:inline-flex h-9 items-center rounded-[8px] border px-3 text-[13px] font-medium transition-colors ${
+          pathname === "/register"
+            ? "border-[#2563EB] bg-[#2563EB] text-[#FFFFFF]"
+            : "border-[#111827] bg-[#111827] text-[#FFFFFF] hover:bg-[#2563EB] hover:border-[#2563EB]"
+        }`}
+      >
+        Join
+      </Link>
+    </div>
+  );
+}

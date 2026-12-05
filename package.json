@@ -1,0 +1,53 @@
+{
+  "name": "quill",
+  "version": "0.1.0",
+  "description": "Unified Quill editorial platform on Next.js, Neon PostgreSQL, Drizzle ORM, Better Auth, Google OAuth, Vercel Blob, and Vercel Schedules.",
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "env:check:prod": "tsx scripts/check-production-env.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check",
+    "db:migrate": "dotenv -e .env.local -- drizzle-kit migrate",
+    "db:migrate:ci": "drizzle-kit migrate",
+    "db:push": "dotenv -e .env.local -- drizzle-kit push",
+    "db:seed": "dotenv -e .env.local -- tsx scripts/seed.ts",
+    "create:admin": "dotenv -e .env.local -- tsx scripts/create-admin.ts"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "@vercel/blob": "^2.9.0",
+    "@vercel/functions": "^3.12.0",
+    "@vercel/schedules": "^0.0.3",
+    "better-auth": "^1.7.29",
+    "drizzle-orm": "^0.45.4",
+    "lucide-react": "^1.84.0",
+    "mammoth": "^1.13.0",
+    "next": "^16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "dotenv-cli": "^11.1.0",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.4.6",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3"
+  }
+}
