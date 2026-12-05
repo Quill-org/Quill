@@ -92,6 +92,13 @@ function assertBackendUrlConfigured(explicitBaseUrl?: string): string {
   try {
     const resolved = parseQuillApiUrl(raw);
     if (!resolved) {
+      if (
+        explicitBaseUrl === undefined &&
+        typeof window !== "undefined" &&
+        window.location?.origin
+      ) {
+        return window.location.origin;
+      }
       throw new ApiError({
         code: "CONFIGURATION_ERROR",
         message:

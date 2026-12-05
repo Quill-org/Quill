@@ -1,9 +1,16 @@
-import { APIError } from "better-auth/api";
+import { and, eq, ne } from "drizzle-orm";
+import { getDb } from "@/server/db";
+import { session } from "@/server/db/schema";
 import { apiError, apiSuccess } from "@/server/lib/api-response";
-import { getAuth } from "@/server/lib/auth";
 import { requireAuthenticatedSession } from "@/server/lib/auth-guards";
 import { checkRateLimit, getClientIp } from "@/server/lib/rate-limit";
 import { parseJsonBody } from "@/server/lib/request";
+import {
+  applyPendingAuthCookies,
+  createSupabaseAnonClient,
+  createSupabaseRequestClient,
+  getSupabaseAdminClient,
+} from "@/server/lib/supabase/clients";
 import { accountPasswordChangeSchema } from "@/server/lib/validation/schemas";
 import { ContentServiceError } from "@/server/types/service";
 
@@ -36,35 +43,29 @@ export async function POST(request: Request) {
       );
     }
 
-    let authResponse: Response;
-    try {
-      authResponse = await getAuth().api.changePassword({
-        headers: request.headers,
-        body: {
-          currentPassword: parsed.data.currentPassword,
-          newPassword: parsed.data.newPassword,
-          revokeOtherSessions: parsed.data.revokeOtherSessions,
-        },
-        asResponse: true,
-      });
-    } catch (err) {
-      if (err instanceof APIError) {
-        throw new ContentServiceError(
-          "VALIDATION_ERROR",
-          err.body?.message || "Unable to update password."
-        );
-      }
-      throw err;
-    }
+    const verifyClient = createSupabaseAnonClient();
+    const { error: verifyError } = await verifyClient.auth.signInWithPassword({
+      email: authSession.user.email,
+      password: parsed.data.currentPassword,
+    });
 
-    if (!authResponse.ok) {
-      const errorPayload = (await authResponse.json().catch(() => null)) as {
-        message?: string;
-      } | null;
+    if (verifyError) {
       throw new ContentServiceError(
         "VALIDATION_ERROR",
-        errorPayload?.message ||
-          "Unable to update password. Verify your current password."
+        "Unable to update password. Verify your current password."
+      );
+    }
+
+    const adminClient = getSupabaseAdminClient();
+    const { error: updateError } = await adminClient.auth.admin.updateUserById(
+      authSession.user.supabaseUserId,
+      { password: parsed.data.newPassword }
+    );
+
+    if (updateError) {
+      throw new ContentServiceError(
+        "VALIDATION_ERROR",
+        updateError.message || "Unable to update password."
       );
     }
 
@@ -73,8 +74,20 @@ export async function POST(request: Request) {
       revokedOtherSessions: parsed.data.revokeOtherSessions,
     });
 
-    for (const cookieHeader of authResponse.headers.getSetCookie()) {
-      response.headers.append("Set-Cookie", cookieHeader);
+    if (parsed.data.revokeOtherSessions) {
+      await getDb()
+        .delete(session)
+        .where(
+          and(
+            eq(session.userId, authSession.user.id),
+            ne(session.id, authSession.sessionId)
+          )
+        );
+
+      const { supabase, getPendingCookies, getPendingHeaders } =
+        createSupabaseRequestClient(request);
+      await supabase.auth.signOut({ scope: "others" }).catch(() => {});
+      applyPendingAuthCookies(response, getPendingCookies(), getPendingHeaders());
     }
 
     return response;

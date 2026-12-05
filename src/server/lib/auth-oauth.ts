@@ -45,6 +45,7 @@ export function isGoogleOAuthConfigured(
 }
 
 export const SESSION_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 30; // 30 days
+export const EMAIL_VERIFICATION_EXPIRES_SECONDS = 60 * 60 * 24; // 24 hours
 
 /**
  * Resolves the "keep me signed in" preference from a Better Auth `/sign-in/social`

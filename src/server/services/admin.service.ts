@@ -25,6 +25,7 @@ import {
 } from "@/server/lib/admin/user-mutation-engine";
 import { logAuditEvent } from "@/server/lib/audit";
 import type { AuthenticatedUserSession } from "@/server/lib/auth-guards";
+import { syncAdminMutationToSupabase } from "@/server/lib/supabase/auth-bridge";
 import { computePaginationMeta, normalizePagination } from "@/server/lib/query-helpers";
 import { isUserBanned, type UserRole } from "@/server/lib/roles";
 import {
@@ -384,6 +385,10 @@ export async function updateAdminUserRole(
     nextRole: input.role,
     reason: input.reason,
   });
+  await syncAdminMutationToSupabase({
+    targetUserId,
+    role: input.role,
+  });
   return getAdminUserDetail(targetUserId);
 }
 
@@ -403,6 +408,12 @@ export async function updateAdminUserStatus(
     reason: input.reason,
     expiresInDays: input.expiresInDays,
   });
+  if (input.action === "suspend") {
+    await syncAdminMutationToSupabase({
+      targetUserId,
+      revokeSessions: true,
+    });
+  }
   return getAdminUserDetail(targetUserId);
 }
 

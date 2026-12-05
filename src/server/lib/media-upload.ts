@@ -3,9 +3,9 @@ import { getDb } from "@/server/db";
 import { mediaAssets } from "@/server/db/schema";
 import { logAuditEvent } from "@/server/lib/audit";
 import {
-  deleteMediaFromBlob,
-  uploadMediaToBlob,
-} from "@/server/lib/external/blob";
+  deleteMediaFromStorage,
+  uploadMediaToStorage,
+} from "@/server/lib/external/storage";
 import { ContentServiceError } from "@/server/types/service";
 
 export const ALLOWED_IMAGE_MIME_TYPES = new Set([
@@ -28,7 +28,7 @@ export interface UploadedImageAsset {
 }
 
 /**
- * Validates and uploads an image File to Vercel Blob storage and records it in `mediaAssets`.
+ * Validates and uploads an image File to Supabase Storage and records it in `mediaAssets`.
  */
 export async function uploadValidatedImageAsset(params: {
   file: unknown;
@@ -60,14 +60,14 @@ export async function uploadValidatedImageAsset(params: {
   const safeName =
     file.name.replace(/[^a-zA-Z0-9._-]/g, "-").toLowerCase() || "image";
   const pathname = `${safeFolder}/${Date.now()}-${safeName}`;
-  const blob = await uploadMediaToBlob({ pathname, file });
+  const stored = await uploadMediaToStorage({ pathname, file });
 
   const id = `med_${crypto.randomUUID()}`;
   try {
     await getDb().insert(mediaAssets).values({
       id,
-      url: blob.url,
-      pathname: blob.pathname,
+      url: stored.url,
+      pathname: stored.pathname,
       filename: file.name,
       mimeType: file.type,
       sizeBytes: file.size,
@@ -75,7 +75,7 @@ export async function uploadValidatedImageAsset(params: {
       uploadedByUserId,
     });
   } catch (dbErr) {
-    await deleteMediaFromBlob(blob.url).catch(() => {});
+    await deleteMediaFromStorage(stored.url).catch(() => {});
     throw dbErr;
   }
 
@@ -85,14 +85,14 @@ export async function uploadValidatedImageAsset(params: {
       action: auditAction,
       entityType: "media",
       entityId: id,
-      details: { pathname: blob.pathname, sizeBytes: file.size },
+      details: { pathname: stored.pathname, sizeBytes: file.size },
     });
   }
 
   return {
     id,
-    url: blob.url,
-    pathname: blob.pathname,
+    url: stored.url,
+    pathname: stored.pathname,
     filename: file.name,
     mimeType: file.type,
     sizeBytes: file.size,
@@ -101,21 +101,11 @@ export async function uploadValidatedImageAsset(params: {
 }
 
 /**
- * Safely deletes a previously uploaded Vercel Blob URL without touching external OAuth avatars.
+ * Safely deletes a previously uploaded Supabase Storage object URL without touching external OAuth avatars.
  */
-export async function deleteOwnedBlobUrlIfApplicable(
+export async function deleteOwnedMediaUrlIfApplicable(
   url: string | null | undefined
 ): Promise<void> {
   if (!url) return;
-  try {
-    const parsed = new URL(url);
-    if (
-      parsed.protocol === "https:" &&
-      parsed.hostname.endsWith(".blob.vercel-storage.com")
-    ) {
-      await deleteMediaFromBlob(url).catch(() => {});
-    }
-  } catch {
-    // Ignore malformed or external URLs
-  }
+  await deleteMediaFromStorage(url).catch(() => {});
 }

@@ -18,14 +18,29 @@ export function VerifyEmailView() {
   const searchParams = useSearchParams();
   const { refreshSession } = useAuth();
 
-  const token = searchParams.get("token")?.trim() ?? "";
+  const token =
+    searchParams.get("token")?.trim() ||
+    searchParams.get("token_hash")?.trim() ||
+    "";
+  const alreadyVerified = searchParams.get("verified") === "1";
   const urlError = searchParams.get("error")?.trim() ?? "";
   const prefilledEmail = searchParams.get("email")?.trim() ?? "";
 
   const [email, setEmail] = useState(prefilledEmail);
-  const [isVerifyingToken, setIsVerifyingToken] = useState(Boolean(token));
+  const [isVerifyingToken, setIsVerifyingToken] = useState(
+    Boolean(token) && !alreadyVerified
+  );
   const [tokenResult, setTokenResult] =
-    useState<EmailVerificationConfirmResult | null>(null);
+    useState<EmailVerificationConfirmResult | null>(
+      alreadyVerified && !urlError
+        ? {
+            verified: true,
+            user: null,
+            message:
+              "Your email address is verified. You can sign in to your account now.",
+          }
+        : null
+    );
   const [tokenError, setTokenError] = useState<string | null>(
     urlError
       ? "This verification link is invalid or has expired. Request a new verification email below."
@@ -42,8 +57,12 @@ export function VerifyEmailView() {
   const resendingRef = useRef(false);
 
   useEffect(() => {
+    if (alreadyVerified && !token && !urlError) {
+      void refreshSession({ authoritative: true });
+      return;
+    }
+
     if (!token || verifiedTokenRef.current === token) {
-      setIsVerifyingToken(false);
       return;
     }
 
@@ -72,7 +91,7 @@ export function VerifyEmailView() {
     return () => {
       cancelled = true;
     };
-  }, [refreshSession, token]);
+  }, [alreadyVerified, refreshSession, token, urlError]);
 
   async function handleResend(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

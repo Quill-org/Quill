@@ -6,7 +6,8 @@ import { GuidesErrorState } from "@/components/GuidesErrorState";
 import { GuidesSection } from "@/components/GuidesSection";
 import { toSafeGuidesErrorMessage } from "@/lib/api";
 import { buildPageMetadata } from "@/lib/site";
-import { getAllGuides, runServiceResult } from "@/services";
+import { runServiceResult } from "@/services";
+import { getServerAllGuides as getAllGuides } from "@/server/services/public-read.service";
 
 export const dynamic = "force-dynamic";
 

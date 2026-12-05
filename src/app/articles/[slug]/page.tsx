@@ -19,11 +19,12 @@ import { toSafeArticleErrorMessage } from "@/lib/api";
 import { toIsoDateString } from "@/lib/date";
 import { getQuillDataSource } from "@/lib/env";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
+import { runServiceResult } from "@/services";
 import {
-  getAllArticles,
-  getArticleDetail,
-  runServiceResult,
-} from "@/services";
+  getServerAllArticles as getAllArticles,
+  getServerArticleDetail as getArticleDetail,
+  shouldUseDirectDatabaseReads,
+} from "@/server/services/public-read.service";
 
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
@@ -33,7 +34,7 @@ interface ArticlePageProps {
 }
 
 export async function generateStaticParams() {
-  if (getQuillDataSource() === "api") {
+  if (getQuillDataSource() === "api" || shouldUseDirectDatabaseReads()) {
     return [];
   }
   const articles = await getAllArticles();

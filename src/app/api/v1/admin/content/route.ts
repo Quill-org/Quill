@@ -122,13 +122,13 @@ export async function POST(request: Request) {
     };
 
     if (input.tagIds.length > 0) {
-      await db.batch([
-        db.insert(contents).values(contentValues),
-        db
+      await db.transaction(async (tx) => {
+        await tx.insert(contents).values(contentValues);
+        await tx
           .insert(contentTags)
           .values(input.tagIds.map((tagId) => ({ contentId: id, tagId })))
-          .onConflictDoNothing(),
-      ]);
+          .onConflictDoNothing();
+      });
     } else {
       await db.insert(contents).values(contentValues);
     }

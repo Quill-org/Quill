@@ -5,9 +5,12 @@ import { SITE_URL } from "@/lib/site";
 import {
   getAllArticles,
   getAllOpportunities,
-  getDiscoverData,
   runServiceResult,
 } from "@/services";
+import {
+  getServerDiscoverData as getDiscoverData,
+  shouldUseDirectDatabaseReads,
+} from "@/server/services/public-read.service";
 import type { Article, Opportunity } from "@/types/content";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +19,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   let articles: Article[] = [];
   let opportunities: Opportunity[] = [];
 
-  if (getQuillDataSource() === "api") {
+  if (getQuillDataSource() === "api" || shouldUseDirectDatabaseReads()) {
     const discoverResult = await runServiceResult(() => getDiscoverData());
     if (discoverResult.ok) {
       articles = discoverResult.data.articles;

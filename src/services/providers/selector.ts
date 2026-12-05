@@ -21,9 +21,19 @@ export function resolveConfiguredDataSource(
   rawDataSource: string | undefined = process.env.NEXT_PUBLIC_QUILL_DATA_SOURCE,
   rawApiUrl: string | undefined = process.env.NEXT_PUBLIC_QUILL_API_URL
 ): QuillDataSource {
+  const hasExplicitOverrides = arguments.length > 0;
   let dataSource: QuillDataSource;
   try {
-    dataSource = parseQuillDataSource(rawDataSource);
+    if (
+      !hasExplicitOverrides &&
+      !rawDataSource?.trim() &&
+      (Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()) ||
+        Boolean(process.env.DATABASE_URL?.trim()))
+    ) {
+      dataSource = "api";
+    } else {
+      dataSource = parseQuillDataSource(rawDataSource);
+    }
   } catch (err) {
     throw new ApiError({
       code: "CONFIGURATION_ERROR",
@@ -40,7 +50,11 @@ export function resolveConfiguredDataSource(
   if (dataSource === "api") {
     try {
       const apiUrl = parseQuillApiUrl(rawApiUrl);
-      if (!apiUrl) {
+      const hasSameOriginBrowserFallback =
+        rawApiUrl === undefined &&
+        typeof window !== "undefined" &&
+        Boolean(window.location?.origin);
+      if (!apiUrl && !hasSameOriginBrowserFallback) {
         throw new ApiError({
           code: "CONFIGURATION_ERROR",
           message:

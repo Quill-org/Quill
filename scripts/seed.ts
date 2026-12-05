@@ -12,7 +12,7 @@ import {
   siteSettings,
   user,
 } from "../src/server/db/schema";
-import { getAuth } from "../src/server/lib/auth";
+import { createStaffAccountWithSupabase } from "../src/server/lib/supabase/auth-bridge";
 import { estimateReadingTime } from "../src/server/lib/utils";
 import type { ArticleSource } from "../src/server/types/domain";
 
@@ -65,22 +65,15 @@ async function ensureSeedAdmin() {
     return existing[0].id;
   }
 
-  const created = await getAuth().api.createUser({
-    body: {
-      email,
-      password,
-      name,
-      role: "admin",
-    },
+  const created = await createStaffAccountWithSupabase({
+    email,
+    password,
+    name,
+    role: "admin",
   });
 
-  await db
-    .update(user)
-    .set({ emailVerified: true })
-    .where(eq(user.id, created.user.id));
-
   console.log(`Seeded admin staff account for ${email}`);
-  return created.user.id;
+  return created.id;
 }
 
 async function seed() {

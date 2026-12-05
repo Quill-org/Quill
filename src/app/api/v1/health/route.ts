@@ -1,8 +1,8 @@
 import { checkDatabaseHealth } from "@/server/db";
 import { apiError, apiSuccess } from "@/server/lib/api-response";
-import { isGoogleOAuthConfigured } from "@/server/lib/auth-oauth";
 import { isTransactionalEmailConfigured } from "@/server/lib/email-dispatch";
-import { isBlobStorageConfigured } from "@/server/lib/external/blob";
+import { isStorageConfigured } from "@/server/lib/external/storage";
+import { isSupabaseAuthConfigured } from "@/server/lib/supabase/clients";
 import { parseHealthQuery } from "@/server/lib/validation/public-api";
 import { getSiteSettings } from "@/server/services/taxonomy.service";
 
@@ -18,14 +18,19 @@ export async function GET(request: Request) {
       return apiSuccess(settings);
     }
 
+    const supabaseAuthConfigured =
+      isSupabaseAuthConfigured() &&
+      process.env.SUPABASE_GOOGLE_OAUTH_ENABLED !== "false";
+
     return apiSuccess({
       status: "healthy",
       timestamp: new Date().toISOString(),
       services: {
         database: "connected",
         emailConfigured: isTransactionalEmailConfigured(),
-        mediaStorageConfigured: isBlobStorageConfigured(),
-        googleOAuthConfigured: isGoogleOAuthConfigured(),
+        mediaStorageConfigured: isStorageConfigured(),
+        supabaseAuthConfigured: isSupabaseAuthConfigured(),
+        googleOAuthConfigured: supabaseAuthConfigured,
       },
     });
   } catch (err) {

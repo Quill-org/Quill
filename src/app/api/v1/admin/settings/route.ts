@@ -8,7 +8,7 @@ import {
   requireAdminApiSession,
 } from "@/server/lib/admin-route-helpers";
 import { logAuditEvent } from "@/server/lib/audit";
-import { getAuth } from "@/server/lib/auth";
+import { createStaffAccountWithSupabase } from "@/server/lib/supabase/auth-bridge";
 import { revalidatePublicContent } from "@/server/services/cache";
 import { getSiteSettings } from "@/server/services/taxonomy.service";
 import { ContentServiceError } from "@/server/types/service";
@@ -127,33 +127,26 @@ export async function POST(request: Request) {
       );
     }
 
-    const created = await getAuth().api.createUser({
-      body: {
-        email,
-        password: parsed.data.password,
-        name: parsed.data.name,
-        role: parsed.data.role,
-      },
+    const createdUser = await createStaffAccountWithSupabase({
+      email,
+      password: parsed.data.password,
+      name: parsed.data.name,
+      role: parsed.data.role,
     });
-
-    await getDb()
-      .update(user)
-      .set({ role: parsed.data.role, emailVerified: true })
-      .where(eq(user.id, created.user.id));
 
     await logAuditEvent({
       actorUserId: staff.user.id,
       action: "staff.create",
       entityType: "user",
-      entityId: created.user.id,
+      entityId: createdUser.id,
       details: { email, role: parsed.data.role },
     });
 
     return apiSuccess(
       {
-        id: created.user.id,
-        email: created.user.email,
-        name: created.user.name,
+        id: createdUser.id,
+        email: createdUser.email,
+        name: createdUser.name,
         role: parsed.data.role,
       },
       201

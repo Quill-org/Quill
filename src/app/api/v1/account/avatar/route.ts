@@ -4,7 +4,7 @@ import { user } from "@/server/db/schema";
 import { apiError, apiSuccess } from "@/server/lib/api-response";
 import { requireAuthenticatedSession } from "@/server/lib/auth-guards";
 import {
-  deleteOwnedBlobUrlIfApplicable,
+  deleteOwnedMediaUrlIfApplicable,
   uploadValidatedImageAsset,
 } from "@/server/lib/media-upload";
 import { checkRateLimit, getClientIp } from "@/server/lib/rate-limit";
@@ -61,13 +61,13 @@ export async function POST(request: Request) {
       });
 
     if (updatedRows.length === 0) {
-      await deleteOwnedBlobUrlIfApplicable(uploaded.url);
+      await deleteOwnedMediaUrlIfApplicable(uploaded.url);
       throw new ContentServiceError("NOT_FOUND", "Account record not found.");
     }
 
     const prevImage = previousRows[0]?.image;
     if (prevImage && prevImage !== uploaded.url) {
-      await deleteOwnedBlobUrlIfApplicable(prevImage);
+      await deleteOwnedMediaUrlIfApplicable(prevImage);
     }
 
     const updated = updatedRows[0];
@@ -122,7 +122,7 @@ export async function DELETE(request: Request) {
       throw new ContentServiceError("NOT_FOUND", "Account record not found.");
     }
 
-    await deleteOwnedBlobUrlIfApplicable(previousRows[0]?.image);
+    await deleteOwnedMediaUrlIfApplicable(previousRows[0]?.image);
 
     const updated = updatedRows[0];
     return apiSuccess({

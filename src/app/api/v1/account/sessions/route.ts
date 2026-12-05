@@ -2,9 +2,17 @@ import { and, desc, eq, gt, ne } from "drizzle-orm";
 import { getDb } from "@/server/db";
 import { session } from "@/server/db/schema";
 import { apiError, apiSuccess } from "@/server/lib/api-response";
-import { getAuth } from "@/server/lib/auth";
 import { requireAuthenticatedSession } from "@/server/lib/auth-guards";
 import { checkRateLimit, getClientIp } from "@/server/lib/rate-limit";
+import {
+  clearQuillSessionCookies,
+} from "@/server/lib/supabase/auth-bridge";
+import {
+  applyPendingAuthCookies,
+  createSupabaseRequestClient,
+  getSupabaseAdminClient,
+  isSupabaseAuthConfigured,
+} from "@/server/lib/supabase/clients";
 import { ContentServiceError } from "@/server/types/service";
 
 export async function GET(request: Request) {
@@ -86,10 +94,24 @@ export async function DELETE(request: Request) {
         throw new ContentServiceError("NOT_FOUND", "Session not found.");
       }
 
-      return apiSuccess({
+      const revokedCurrent = targetId === authSession.sessionId;
+      const response = apiSuccess({
         revokedCount: deleted.length,
-        revokedCurrentSession: targetId === authSession.sessionId,
+        revokedCurrentSession: revokedCurrent,
       });
+
+      if (revokedCurrent) {
+        const { supabase, getPendingCookies, getPendingHeaders } =
+          createSupabaseRequestClient(request);
+        await supabase.auth.signOut().catch(() => {});
+        applyPendingAuthCookies(
+          response,
+          [...getPendingCookies(), ...clearQuillSessionCookies()],
+          getPendingHeaders()
+        );
+      }
+
+      return response;
     }
 
     if (scope === "others") {
@@ -103,10 +125,16 @@ export async function DELETE(request: Request) {
         )
         .returning({ id: session.id });
 
-      return apiSuccess({
+      const { supabase, getPendingCookies, getPendingHeaders } =
+        createSupabaseRequestClient(request);
+      await supabase.auth.signOut({ scope: "others" }).catch(() => {});
+
+      const response = apiSuccess({
         revokedCount: deleted.length,
         revokedCurrentSession: false,
       });
+      applyPendingAuthCookies(response, getPendingCookies(), getPendingHeaders());
+      return response;
     }
 
     if (scope === "all") {
@@ -115,18 +143,24 @@ export async function DELETE(request: Request) {
         .where(eq(session.userId, authSession.user.id))
         .returning({ id: session.id });
 
-      const signOutRes = await getAuth().api.signOut({
-        headers: request.headers,
-        asResponse: true,
-      });
+      const { supabase, getPendingCookies, getPendingHeaders } =
+        createSupabaseRequestClient(request);
+      await supabase.auth.signOut().catch(() => {});
+      if (isSupabaseAuthConfigured()) {
+        await getSupabaseAdminClient()
+          .auth.admin.signOut(authSession.user.supabaseUserId, "global")
+          .catch(() => {});
+      }
 
       const response = apiSuccess({
         revokedCount: deleted.length,
         revokedCurrentSession: true,
       });
-      for (const cookieHeader of signOutRes.headers.getSetCookie()) {
-        response.headers.append("Set-Cookie", cookieHeader);
-      }
+      applyPendingAuthCookies(
+        response,
+        [...getPendingCookies(), ...clearQuillSessionCookies()],
+        getPendingHeaders()
+      );
       return response;
     }
 

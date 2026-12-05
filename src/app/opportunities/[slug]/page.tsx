@@ -18,11 +18,12 @@ import { toSafeOpportunityErrorMessage } from "@/lib/api";
 import { toIsoDateString } from "@/lib/date";
 import { getQuillDataSource } from "@/lib/env";
 import { SITE_NAME } from "@/lib/site";
+import { runServiceResult } from "@/services";
 import {
-  getAllOpportunities,
-  getOpportunityBySlug,
-  runServiceResult,
-} from "@/services";
+  getServerAllOpportunities as getAllOpportunities,
+  getServerOpportunityBySlug as getOpportunityBySlug,
+  shouldUseDirectDatabaseReads,
+} from "@/server/services/public-read.service";
 
 export const dynamic = "force-dynamic";
 export const dynamicParams = true;
@@ -32,7 +33,7 @@ interface OpportunityDetailPageProps {
 }
 
 export async function generateStaticParams() {
-  if (getQuillDataSource() === "api") {
+  if (getQuillDataSource() === "api" || shouldUseDirectDatabaseReads()) {
     return [];
   }
   const opportunities = await getAllOpportunities();

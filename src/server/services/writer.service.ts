@@ -528,7 +528,7 @@ export async function createWriterDraft(
 
   const id = `cnt_${crypto.randomUUID()}`;
   const uniqueTagIds = Array.from(new Set(input.tagIds));
-  const insertDraft = db.insert(contents).values({
+  const draftValues = {
     id,
     slug: finalSlug,
     contentType: input.contentType,
@@ -546,24 +546,24 @@ export async function createWriterDraft(
     topics: input.topics,
     placements: [],
     readingTimeMinutes: estimateReadingTime(input.bodyMarkdown),
-    status: "draft",
+    status: "draft" as const,
     publishedAt: null,
     scheduledFor: null,
     seoTitle: input.seoTitle || null,
     seoDescription: input.seoDescription || null,
     createdByUserId: authSession.user.id,
-  });
+  };
 
   if (uniqueTagIds.length > 0) {
-    await db.batch([
-      insertDraft,
-      db
+    await db.transaction(async (tx) => {
+      await tx.insert(contents).values(draftValues);
+      await tx
         .insert(contentTags)
         .values(uniqueTagIds.map((tagId) => ({ contentId: id, tagId })))
-        .onConflictDoNothing(),
-    ]);
+        .onConflictDoNothing();
+    });
   } else {
-    await insertDraft;
+    await db.insert(contents).values(draftValues);
   }
 
   return getOwnedWriterDraft(authSession.user.id, id);
@@ -623,72 +623,60 @@ export async function updateOwnedWriterDraft(
   const nextBody =
     input.bodyMarkdown !== undefined ? input.bodyMarkdown : current.bodyMarkdown;
 
-  const updateQuery = db
-    .update(contents)
-    .set({
-      slug: nextSlug,
-      contentType: input.contentType ?? current.contentType,
-      title: input.title ?? current.title,
-      summary: input.summary ?? current.summary,
-      bodyMarkdown: nextBody,
-      readingTimeMinutes: estimateReadingTime(nextBody),
-      coverImageUrl:
-        input.coverImageUrl !== undefined
-          ? input.coverImageUrl || null
-          : current.coverImageUrl,
-      coverImageAlt:
-        input.coverImageAlt !== undefined
-          ? input.coverImageAlt || null
-          : current.coverImageAlt,
-      categoryId:
-        input.categoryId !== undefined
-          ? input.categoryId || null
-          : current.categoryId,
-      region: input.region !== undefined ? input.region || null : current.region,
-      sourceName:
-        input.sourceName !== undefined
-          ? input.sourceName || null
-          : current.sourceName,
-      sourceUrl:
-        input.sourceUrl !== undefined
-          ? input.sourceUrl || null
-          : current.sourceUrl,
-      topics: input.topics ?? current.topics,
-      seoTitle:
-        input.seoTitle !== undefined ? input.seoTitle || null : current.seoTitle,
-      seoDescription:
-        input.seoDescription !== undefined
-          ? input.seoDescription || null
-          : current.seoDescription,
-    })
-    .where(
-      and(
-        eq(contents.id, draftId),
-        eq(contents.createdByUserId, userId),
-        inArray(contents.status, ["draft", "revision_requested"])
-      )
-    );
+  const draftPatchValues = {
+    slug: nextSlug,
+    contentType: input.contentType ?? current.contentType,
+    title: input.title ?? current.title,
+    summary: input.summary ?? current.summary,
+    bodyMarkdown: nextBody,
+    readingTimeMinutes: estimateReadingTime(nextBody),
+    coverImageUrl:
+      input.coverImageUrl !== undefined
+        ? input.coverImageUrl || null
+        : current.coverImageUrl,
+    coverImageAlt:
+      input.coverImageAlt !== undefined
+        ? input.coverImageAlt || null
+        : current.coverImageAlt,
+    categoryId:
+      input.categoryId !== undefined
+        ? input.categoryId || null
+        : current.categoryId,
+    region: input.region !== undefined ? input.region || null : current.region,
+    sourceName:
+      input.sourceName !== undefined
+        ? input.sourceName || null
+        : current.sourceName,
+    sourceUrl:
+      input.sourceUrl !== undefined ? input.sourceUrl || null : current.sourceUrl,
+    topics: input.topics ?? current.topics,
+    seoTitle:
+      input.seoTitle !== undefined ? input.seoTitle || null : current.seoTitle,
+    seoDescription:
+      input.seoDescription !== undefined
+        ? input.seoDescription || null
+        : current.seoDescription,
+  };
+  const draftWhere = and(
+    eq(contents.id, draftId),
+    eq(contents.createdByUserId, userId),
+    inArray(contents.status, ["draft", "revision_requested"])
+  );
 
   if (input.tagIds !== undefined) {
     const uniqueTagIds = Array.from(new Set(input.tagIds));
-    const clearTags = db
-      .delete(contentTags)
-      .where(eq(contentTags.contentId, draftId));
-
-    if (uniqueTagIds.length > 0) {
-      await db.batch([
-        updateQuery,
-        clearTags,
-        db
+    await db.transaction(async (tx) => {
+      await tx.update(contents).set(draftPatchValues).where(draftWhere);
+      await tx.delete(contentTags).where(eq(contentTags.contentId, draftId));
+      if (uniqueTagIds.length > 0) {
+        await tx
           .insert(contentTags)
           .values(uniqueTagIds.map((tagId) => ({ contentId: draftId, tagId })))
-          .onConflictDoNothing(),
-      ]);
-    } else {
-      await db.batch([updateQuery, clearTags]);
-    }
+          .onConflictDoNothing();
+      }
+    });
   } else {
-    await updateQuery;
+    await db.update(contents).set(draftPatchValues).where(draftWhere);
   }
 
   return getOwnedWriterDraft(userId, draftId);

@@ -15,7 +15,10 @@ import type { PasswordResetConfirmResult } from "@/types/auth";
 
 export function ResetPasswordForm() {
   const searchParams = useSearchParams();
-  const token = searchParams.get("token")?.trim() ?? "";
+  const token =
+    searchParams.get("token")?.trim() ||
+    searchParams.get("token_hash")?.trim() ||
+    "";
   const urlError = searchParams.get("error")?.trim() ?? "";
 
   const [newPassword, setNewPassword] = useState("");

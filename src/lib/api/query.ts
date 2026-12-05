@@ -67,10 +67,17 @@ function resolveConfiguredBaseUrl(explicitBaseUrl?: string): string {
         : getOptionalQuillApiUrl();
 
     if (!resolved) {
+      if (
+        explicitBaseUrl === undefined &&
+        typeof window !== "undefined" &&
+        window.location?.origin
+      ) {
+        return window.location.origin;
+      }
       throw new ApiError({
         code: "CONFIGURATION_ERROR",
         message:
-          "NEXT_PUBLIC_QUILL_API_URL is not configured. Set it in .env.local (e.g. http://localhost:4000) before making API requests.",
+          "NEXT_PUBLIC_QUILL_API_URL is not configured. Set it in .env.local (e.g. http://localhost:3000) before making API requests.",
         status: null,
         url: "",
       });

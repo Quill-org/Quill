@@ -5,7 +5,8 @@ import { OpportunitiesFilterView } from "@/components/OpportunitiesFilterView";
 import { OpportunityErrorState } from "@/components/OpportunityErrorState";
 import { toSafeOpportunityErrorMessage } from "@/lib/api";
 import { buildPageMetadata } from "@/lib/site";
-import { getOpenOpportunities, runServiceResult } from "@/services";
+import { runServiceResult } from "@/services";
+import { getServerOpenOpportunities as getOpenOpportunities } from "@/server/services/public-read.service";
 
 export const dynamic = "force-dynamic";
 

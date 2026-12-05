@@ -8,7 +8,8 @@ import { DiscoverErrorState } from "@/components/DiscoverErrorState";
 import { EmptyState } from "@/components/EmptyState";
 import { toSafeDiscoverErrorMessage } from "@/lib/api";
 import { buildPageMetadata } from "@/lib/site";
-import { getDiscoverData, runServiceResult } from "@/services";
+import { runServiceResult } from "@/services";
+import { getServerDiscoverData as getDiscoverData } from "@/server/services/public-read.service";
 
 export const dynamic = "force-dynamic";
 

@@ -1,4 +1,3 @@
-import { getAuth } from "@/server/lib/auth";
 import {
   authorizePermission,
   authorizeRole,
@@ -10,6 +9,18 @@ import {
   type StaffRole,
   type UserRole,
 } from "@/server/lib/roles";
+import {
+  DONT_REMEMBER_COOKIE_NAME,
+  QUILL_SESSION_COOKIE_NAME,
+  createSupabaseRequestClient,
+  getCookieFromHeader,
+  type PendingSupabaseCookie,
+} from "@/server/lib/supabase/clients";
+import {
+  findActiveQuillSession,
+  syncSupabaseUserToQuillRecord,
+  type SyncedQuillUser,
+} from "@/server/lib/supabase/auth-bridge";
 import { ContentServiceError } from "@/server/types/service";
 
 export type { Permission, StaffRole, UserRole };
@@ -17,6 +28,7 @@ export type { Permission, StaffRole, UserRole };
 export interface AuthenticatedUserSession<TRole extends UserRole = UserRole> {
   user: {
     id: string;
+    supabaseUserId: string;
     name: string;
     email: string;
     emailVerified: boolean;
@@ -37,43 +49,136 @@ export interface SessionGuardOptions {
    */
   requireVerifiedEmail?: boolean;
   /**
-   * Bypasses Better Auth's short-lived cookie cache by default so bans, role
-   * updates, and session revocations take effect immediately.
+   * Preserved option flag for callers requiring non-cached verification; Supabase Auth
+   * `getUser()` always validates authoritatively with the auth server.
    */
   authoritative?: boolean;
+}
+
+export interface ResolvedRequestSession {
+  authenticated: boolean;
+  banned: boolean;
+  user: SyncedQuillUser | null;
+  supabaseUserId: string | null;
+  sessionRecord: {
+    id: string;
+    expiresAt: Date;
+    createdAt: Date;
+    updatedAt: Date;
+    ipAddress: string | null;
+    userAgent: string | null;
+  } | null;
+  pendingCookies: PendingSupabaseCookie[];
+  pendingHeaders: Record<string, string>;
+  sessionOnly: boolean;
+}
+
+export async function inspectAuthenticatedRequestSession(
+  request: Request
+): Promise<ResolvedRequestSession> {
+  const cookieHeader = request.headers.get("cookie");
+  const sessionOnly =
+    getCookieFromHeader(cookieHeader, DONT_REMEMBER_COOKIE_NAME) === "true";
+
+  const { supabase, getPendingCookies, getPendingHeaders } =
+    createSupabaseRequestClient(request);
+
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user) {
+    return {
+      authenticated: false,
+      banned: false,
+      user: null,
+      supabaseUserId: null,
+      sessionRecord: null,
+      pendingCookies: getPendingCookies(),
+      pendingHeaders: getPendingHeaders(),
+      sessionOnly,
+    };
+  }
+
+  const quillUser = await syncSupabaseUserToQuillRecord(data.user);
+  if (isUserBanned(quillUser)) {
+    return {
+      authenticated: false,
+      banned: true,
+      user: quillUser,
+      supabaseUserId: data.user.id,
+      sessionRecord: null,
+      pendingCookies: getPendingCookies(),
+      pendingHeaders: getPendingHeaders(),
+      sessionOnly,
+    };
+  }
+
+  const sid = getCookieFromHeader(cookieHeader, QUILL_SESSION_COOKIE_NAME);
+  let sessionRecord: ResolvedRequestSession["sessionRecord"] = null;
+  if (sid) {
+    const active = await findActiveQuillSession(quillUser.id, sid);
+    if (!active) {
+      // Session was explicitly revoked or expired in Quill's session store
+      return {
+        authenticated: false,
+        banned: false,
+        user: null,
+        supabaseUserId: data.user.id,
+        sessionRecord: null,
+        pendingCookies: getPendingCookies(),
+        pendingHeaders: getPendingHeaders(),
+        sessionOnly,
+      };
+    }
+    sessionRecord = {
+      id: active.id,
+      expiresAt: active.expiresAt,
+      createdAt: active.createdAt,
+      updatedAt: active.updatedAt,
+      ipAddress: active.ipAddress ?? null,
+      userAgent: active.userAgent ?? null,
+    };
+  } else {
+    const now = new Date();
+    sessionRecord = {
+      id: `supa_${data.user.id.slice(0, 12)}`,
+      expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      createdAt: quillUser.createdAt,
+      updatedAt: quillUser.updatedAt,
+      ipAddress: null,
+      userAgent: null,
+    };
+  }
+
+  return {
+    authenticated: true,
+    banned: false,
+    user: quillUser,
+    supabaseUserId: data.user.id,
+    sessionRecord,
+    pendingCookies: getPendingCookies(),
+    pendingHeaders: getPendingHeaders(),
+    sessionOnly,
+  };
 }
 
 export async function requireAuthenticatedSession(
   request: Request,
   options: SessionGuardOptions = {}
 ): Promise<AuthenticatedUserSession<UserRole>> {
-  const authoritative = options.authoritative ?? true;
-  const session = await getAuth().api.getSession({
-    headers: request.headers,
-    ...(authoritative ? { query: { disableCookieCache: true } } : {}),
-  });
+  const resolved = await inspectAuthenticatedRequestSession(request);
 
-  if (!session?.user || !session.session) {
-    throw new ContentServiceError("UNAUTHORIZED", "Authentication required.");
-  }
-
-  const sessionUser = session.user as typeof session.user & {
-    banned?: boolean | null;
-    banExpires?: Date | string | null;
-    emailVerified?: boolean;
-    role?: unknown;
-  };
-
-  if (isUserBanned(sessionUser)) {
+  if (resolved.banned) {
     throw new ContentServiceError("FORBIDDEN", "Account access is suspended.");
   }
 
-  if (!isValidUserRole(sessionUser.role)) {
+  if (!resolved.authenticated || !resolved.user || !resolved.sessionRecord) {
+    throw new ContentServiceError("UNAUTHORIZED", "Authentication required.");
+  }
+
+  if (!isValidUserRole(resolved.user.role)) {
     throw new ContentServiceError("FORBIDDEN", "Invalid account role.");
   }
 
-  const emailVerified = Boolean(sessionUser.emailVerified);
-  if (options.requireVerifiedEmail && !emailVerified) {
+  if (options.requireVerifiedEmail && !resolved.user.emailVerified) {
     throw new ContentServiceError(
       "FORBIDDEN",
       "Email verification is required to perform this action."
@@ -82,15 +187,16 @@ export async function requireAuthenticatedSession(
 
   return {
     user: {
-      id: session.user.id,
-      name: session.user.name,
-      email: session.user.email,
-      emailVerified,
-      role: sessionUser.role,
-      permissions: getPermissionsForRole(sessionUser.role),
-      image: session.user.image ?? null,
+      id: resolved.user.id,
+      supabaseUserId: resolved.supabaseUserId ?? resolved.user.id,
+      name: resolved.user.name,
+      email: resolved.user.email,
+      emailVerified: resolved.user.emailVerified,
+      role: resolved.user.role,
+      permissions: getPermissionsForRole(resolved.user.role),
+      image: resolved.user.image ?? null,
     },
-    sessionId: session.session.id,
+    sessionId: resolved.sessionRecord.id,
   };
 }
 

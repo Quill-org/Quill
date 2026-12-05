@@ -96,9 +96,7 @@ export async function PATCH(
           : current.publishedAt
         : current.publishedAt;
 
-    const updateContentQuery = db
-      .update(contents)
-      .set({
+    const contentPatchValues = {
         slug: nextSlug,
         contentType: input.contentType ?? current.contentType,
         title: input.title ?? current.title,
@@ -152,27 +150,25 @@ export async function PATCH(
           input.seoDescription !== undefined
             ? input.seoDescription || null
             : current.seoDescription,
-      })
-      .where(eq(contents.id, id));
+    };
 
     if (input.tagIds) {
-      const clearTagsQuery = db
-        .delete(contentTags)
-        .where(eq(contentTags.contentId, id));
-      if (input.tagIds.length > 0) {
-        await db.batch([
-          updateContentQuery,
-          clearTagsQuery,
-          db
+      const nextTagIds = input.tagIds;
+      await db.transaction(async (tx) => {
+        await tx
+          .update(contents)
+          .set(contentPatchValues)
+          .where(eq(contents.id, id));
+        await tx.delete(contentTags).where(eq(contentTags.contentId, id));
+        if (nextTagIds.length > 0) {
+          await tx
             .insert(contentTags)
-            .values(input.tagIds.map((tagId) => ({ contentId: id, tagId })))
-            .onConflictDoNothing(),
-        ]);
-      } else {
-        await db.batch([updateContentQuery, clearTagsQuery]);
-      }
+            .values(nextTagIds.map((tagId) => ({ contentId: id, tagId })))
+            .onConflictDoNothing();
+        }
+      });
     } else {
-      await updateContentQuery;
+      await db.update(contents).set(contentPatchValues).where(eq(contents.id, id));
     }
 
     await logAuditEvent({

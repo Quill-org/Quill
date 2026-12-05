@@ -30,11 +30,13 @@ import {
   isEmailDeliveryConfigured,
 } from "../src/server/lib/newsletter.ts";
 import {
-  deleteMediaFromBlob,
-  isBlobStorageConfigured,
-  redactBlobErrorString,
-  uploadMediaToBlob,
-} from "../src/server/lib/external/blob.ts";
+  deleteMediaFromStorage,
+  extractOwnedStoragePath,
+  getStorageBucketName,
+  isStorageConfigured,
+  redactStorageErrorString,
+  uploadMediaToStorage,
+} from "../src/server/lib/external/storage.ts";
 import { triggerFrontendRevalidationWebhook } from "../src/server/lib/external/revalidate-webhook.ts";
 import { ContentServiceError } from "../src/server/types/service.ts";
 
@@ -325,20 +327,43 @@ test("Phase 9 auth dispatchers and newsletter confirmation protect tokens and fa
 });
 
 test("Phase 9 external service adapters validate configuration, enforce timeouts, and redact secrets", async () => {
-  assert.equal(isBlobStorageConfigured({}), false);
+  assert.equal(isStorageConfigured({}), false);
   assert.equal(
-    isBlobStorageConfigured({ BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_test" }),
+    isStorageConfigured({
+      NEXT_PUBLIC_SUPABASE_URL: "https://projref.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "sb_secret_test_key_123456",
+    }),
     true
   );
+  assert.equal(getStorageBucketName({}), "quill-media");
   assert.equal(
-    redactBlobErrorString("Invalid token vercel_blob_rw_secret_1234"),
-    "Invalid token [REDACTED_BLOB_TOKEN]"
+    getStorageBucketName({ SUPABASE_STORAGE_BUCKET: "custom-bucket" }),
+    "custom-bucket"
+  );
+  assert.equal(
+    redactStorageErrorString("Invalid key sb_secret_abcd_1234 and JWT eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"),
+    "Invalid key [REDACTED_SUPABASE_KEY] and JWT [REDACTED_JWT]"
+  );
+
+  assert.equal(
+    extractOwnedStoragePath(
+      "https://projref.supabase.co/storage/v1/object/public/quill-media/editorial/cover.png",
+      { NEXT_PUBLIC_SUPABASE_URL: "https://projref.supabase.co" }
+    ),
+    "editorial/cover.png"
+  );
+  assert.equal(
+    extractOwnedStoragePath(
+      "https://evil.example.com/storage/v1/object/public/quill-media/editorial/cover.png",
+      { NEXT_PUBLIC_SUPABASE_URL: "https://projref.supabase.co" }
+    ),
+    null
   );
 
   const mockFile = new File(["bytes"], "photo.png", { type: "image/png" });
   await assert.rejects(
     () =>
-      uploadMediaToBlob(
+      uploadMediaToStorage(
         { pathname: "editorial/test.png", file: mockFile },
         { env: {} }
       ),
@@ -348,26 +373,60 @@ test("Phase 9 external service adapters validate configuration, enforce timeouts
 
   await assert.rejects(
     () =>
-      deleteMediaFromBlob("https://blob.example/file.png", { env: {} }),
+      deleteMediaFromStorage(
+        "https://projref.supabase.co/storage/v1/object/public/quill-media/editorial/test.png",
+        { env: {} }
+      ),
     (err: unknown) =>
       err instanceof ContentServiceError && err.code === "SERVICE_UNAVAILABLE"
   );
 
-  const uploaded = await uploadMediaToBlob(
+  const removedPaths: string[] = [];
+  const uploaded = await uploadMediaToStorage(
     { pathname: "editorial/test.png", file: mockFile },
     {
-      env: { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_123" },
-      putImpl: (async () => ({
-        url: "https://blob.vercel-storage.com/editorial/test.png",
-        pathname: "editorial/test.png",
-        downloadUrl: "https://blob.vercel-storage.com/editorial/test.png",
-        contentType: "image/png",
-        contentDisposition: "inline",
-        etag: "etag",
-      })) as unknown as NonNullable<Parameters<typeof uploadMediaToBlob>[1]>["putImpl"],
+      env: {
+        NEXT_PUBLIC_SUPABASE_URL: "https://projref.supabase.co",
+        SUPABASE_SERVICE_ROLE_KEY: "sb_secret_12345",
+      },
+      bucket: {
+        upload: async (objectPath) => ({
+          data: { path: objectPath },
+          error: null,
+        }),
+        remove: async (paths) => {
+          removedPaths.push(...paths);
+          return { data: [], error: null };
+        },
+        getPublicUrl: (objectPath) => ({
+          data: {
+            publicUrl: `https://projref.supabase.co/storage/v1/object/public/quill-media/${objectPath}`,
+          },
+        }),
+      },
     }
   );
   assert.equal(uploaded.pathname, "editorial/test.png");
+  assert.equal(
+    uploaded.url,
+    "https://projref.supabase.co/storage/v1/object/public/quill-media/editorial/test.png"
+  );
+
+  await deleteMediaFromStorage(uploaded.url, {
+    env: {
+      NEXT_PUBLIC_SUPABASE_URL: "https://projref.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "sb_secret_12345",
+    },
+    bucket: {
+      upload: async () => ({ data: null, error: null }),
+      remove: async (paths) => {
+        removedPaths.push(...paths);
+        return { data: [], error: null };
+      },
+      getPublicUrl: () => ({ data: { publicUrl: "" } }),
+    },
+  });
+  assert.deepEqual(removedPaths, ["editorial/test.png"]);
 
   // Revalidation webhook blocks unsafe non-HTTPS endpoint in production and attaches Bearer token safely
   const prodBlocked = await triggerFrontendRevalidationWebhook(["/"], {
@@ -398,6 +457,10 @@ test("Phase 9 routes and .env.example preserve email safety, health telemetry, a
   );
   for (const key of [
     "QUILL_APP_URL=",
+    "NEXT_PUBLIC_SUPABASE_URL=",
+    "NEXT_PUBLIC_SUPABASE_ANON_KEY=",
+    "SUPABASE_SERVICE_ROLE_KEY=",
+    "SUPABASE_STORAGE_BUCKET=",
     "EMAIL_PROVIDER=",
     "EMAIL_API_KEY=",
     "EMAIL_FROM=",
@@ -427,5 +490,6 @@ test("Phase 9 routes and .env.example preserve email safety, health telemetry, a
     "utf8"
   );
   assert.match(healthRoute, /emailConfigured:\s*isTransactionalEmailConfigured\(\)/);
-  assert.match(healthRoute, /mediaStorageConfigured:\s*isBlobStorageConfigured\(\)/);
+  assert.match(healthRoute, /mediaStorageConfigured:\s*isStorageConfigured\(\)/);
+  assert.match(healthRoute, /supabaseAuthConfigured:\s*isSupabaseAuthConfigured\(\)/);
 });

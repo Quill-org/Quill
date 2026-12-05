@@ -3,7 +3,7 @@ import { apiError, apiSuccess } from "@/server/lib/api-response";
 import { logAuditEvent } from "@/server/lib/audit";
 import { requirePermissionSession } from "@/server/lib/auth-guards";
 import { importExternalDocumentFile } from "@/server/lib/doc-importer";
-import { isBlobStorageConfigured } from "@/server/lib/external/blob";
+import { isStorageConfigured } from "@/server/lib/external/storage";
 import { uploadValidatedImageAsset } from "@/server/lib/media-upload";
 import { checkRateLimit, getClientIp } from "@/server/lib/rate-limit";
 import { ContentServiceError } from "@/server/types/service";
@@ -29,11 +29,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const blobReady = isBlobStorageConfigured();
+    const storageReady = isStorageConfigured();
     const formData = await request.formData();
     const imported = await importExternalDocumentFile({
       file: formData.get("file"),
-      uploadEmbeddedImage: blobReady
+      uploadEmbeddedImage: storageReady
         ? async (imgFile, altText) =>
             uploadValidatedImageAsset({
               file: imgFile,

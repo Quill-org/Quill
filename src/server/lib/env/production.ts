@@ -2,8 +2,7 @@ import {
   getEmailServiceReadiness,
   isAllowedExternalEndpointUrl,
 } from "../email/config.ts";
-import { getGoogleOAuthReadiness } from "../auth-oauth.ts";
-import { isBlobStorageConfigured } from "../external/blob.ts";
+import { getSupabaseReadiness } from "../supabase/config.ts";
 
 export interface ProductionEnvAuditReport {
   ready: boolean;
@@ -11,12 +10,13 @@ export interface ProductionEnvAuditReport {
   warnings: string[];
   summary: {
     databaseConfigured: boolean;
-    authConfigured: boolean;
+    supabaseAuthConfigured: boolean;
+    supabaseStorageConfigured: boolean;
+    storageBucket: string;
     googleOAuthConfigured: boolean;
     crossSiteCookiesEnabled: boolean;
     emailProvider: string;
     emailConfigured: boolean;
-    blobStorageConfigured: boolean;
     revalidationConfigured: boolean;
   };
 }
@@ -36,7 +36,7 @@ export function auditProductionEnvironment(
   const errors: string[] = [];
   const warnings: string[] = [];
 
-  // 1. Database
+  // 1. Database (Supabase PostgreSQL / Postgres)
   const dbUrl = env.DATABASE_URL?.trim() ?? "";
   let databaseConfigured = false;
   if (!dbUrl) {
@@ -54,11 +54,17 @@ export function auditProductionEnvironment(
         if (isLocalhostHost(parsedDb.hostname)) {
           errors.push("DATABASE_URL points to localhost in production.");
         }
-        const sslMode = parsedDb.searchParams.get("sslmode");
-        const isNeonHost = parsedDb.hostname.endsWith(".neon.tech");
-        if (!isNeonHost && sslMode !== "require" && sslMode !== "verify-full") {
+        const sslMode = parsedDb.searchParams.get("sslmode")?.toLowerCase();
+        if (sslMode === "disable") {
+          errors.push("DATABASE_URL must not disable SSL (sslmode=disable) in production.");
+        }
+        const isManagedTlsHost =
+          parsedDb.hostname.endsWith(".supabase.co") ||
+          parsedDb.hostname.endsWith(".supabase.com") ||
+          parsedDb.hostname.endsWith(".neon.tech");
+        if (!isManagedTlsHost && sslMode !== "require" && sslMode !== "verify-full") {
           warnings.push(
-            "DATABASE_URL does not specify sslmode=require; ensure TLS is enforced on your PostgreSQL host."
+            "DATABASE_URL does not specify sslmode=require; TLS is enforced automatically for non-local hosts, but verify your certificate settings."
           );
         }
       }
@@ -73,38 +79,61 @@ export function auditProductionEnvironment(
     );
   }
 
-  // 2. Better Auth & URLs
-  const authSecret = env.BETTER_AUTH_SECRET?.trim() ?? "";
-  if (authSecret.length < 32) {
+  // 2. Supabase Auth & Storage
+  if (env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY?.trim()) {
     errors.push(
-      "BETTER_AUTH_SECRET must be at least 32 high-entropy characters."
+      "NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY must NEVER be prefixed with NEXT_PUBLIC_; use SUPABASE_SERVICE_ROLE_KEY on the server only."
     );
   }
 
-  const authUrlRaw = env.BETTER_AUTH_URL?.trim() ?? "";
-  let authOrigin: string | null = null;
-  if (!authUrlRaw) {
-    errors.push("BETTER_AUTH_URL is required in production.");
+  const supabaseReadiness = getSupabaseReadiness(env);
+  const rawSupabaseUrl =
+    (env.NEXT_PUBLIC_SUPABASE_URL ?? env.SUPABASE_URL)?.trim() ?? "";
+  let supabaseUrlValid = false;
+  if (!rawSupabaseUrl) {
+    errors.push("NEXT_PUBLIC_SUPABASE_URL is required for Supabase Auth and Storage.");
   } else {
     try {
-      const parsed = new URL(authUrlRaw);
+      const parsed = new URL(rawSupabaseUrl);
       if (parsed.protocol !== "https:" || isLocalhostHost(parsed.hostname)) {
         errors.push(
-          "BETTER_AUTH_URL must be an HTTPS non-localhost origin in production."
+          "NEXT_PUBLIC_SUPABASE_URL must be an HTTPS non-localhost URL in production."
         );
       } else {
-        authOrigin = parsed.origin;
+        supabaseUrlValid = true;
       }
     } catch {
-      errors.push("BETTER_AUTH_URL is not a valid URL.");
+      errors.push("NEXT_PUBLIC_SUPABASE_URL is not a valid URL.");
     }
   }
 
-  const appUrlRaw = env.QUILL_APP_URL?.trim() ?? "";
+  const anonKey =
+    (env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? env.SUPABASE_ANON_KEY)?.trim() ?? "";
+  if (anonKey.length < 20) {
+    errors.push(
+      "NEXT_PUBLIC_SUPABASE_ANON_KEY must be set to your Supabase project's public anon/publishable key."
+    );
+  }
+
+  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
+  if (serviceRoleKey.length < 20) {
+    errors.push(
+      "SUPABASE_SERVICE_ROLE_KEY must be set on the server for admin account management and Supabase Storage."
+    );
+  }
+
+  const supabaseAuthConfigured =
+    supabaseUrlValid && anonKey.length >= 20 && serviceRoleKey.length >= 20;
+  const supabaseStorageConfigured =
+    supabaseUrlValid && serviceRoleKey.length >= 20;
+
+  // 3. Canonical App Origin & Optional Cross-Origin CORS
+  const appUrlRaw =
+    env.QUILL_APP_URL?.trim() || env.NEXT_PUBLIC_SITE_URL?.trim() || "";
   let appOrigin: string | null = null;
   if (!appUrlRaw) {
     errors.push(
-      "QUILL_APP_URL is required in production so verification, reset, and newsletter links target the deployed frontend."
+      "QUILL_APP_URL is required in production so verification, password reset, OAuth callbacks, and newsletter links target your deployed site."
     );
   } else {
     try {
@@ -121,55 +150,48 @@ export function auditProductionEnvironment(
     }
   }
 
-  // 3. CORS & Cross-Site Cookies
   const corsEntries = (env.CORS_ALLOWED_ORIGINS ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
 
-  if (corsEntries.length === 0) {
-    errors.push(
-      "CORS_ALLOWED_ORIGINS must include the production frontend origin."
-    );
-  } else {
-    for (const entry of corsEntries) {
-      if (entry.includes("*")) {
-        errors.push(
-          `CORS_ALLOWED_ORIGINS entry "${entry}" uses a wildcard; use CORS_PREVIEW_ORIGIN_PATTERNS for scoped previews instead.`
-        );
-      } else {
-        try {
-          const parsed = new URL(entry);
-          if (parsed.protocol !== "https:" || isLocalhostHost(parsed.hostname)) {
-            errors.push(
-              `CORS_ALLOWED_ORIGINS entry "${entry}" must be HTTPS and non-localhost in production.`
-            );
-          }
-        } catch {
-          errors.push(`CORS_ALLOWED_ORIGINS entry "${entry}" is not a valid URL.`);
+  for (const entry of corsEntries) {
+    if (entry.includes("*")) {
+      errors.push(
+        `CORS_ALLOWED_ORIGINS entry "${entry}" uses a wildcard; use CORS_PREVIEW_ORIGIN_PATTERNS for scoped previews instead.`
+      );
+    } else {
+      try {
+        const parsed = new URL(entry);
+        if (parsed.protocol !== "https:" || isLocalhostHost(parsed.hostname)) {
+          errors.push(
+            `CORS_ALLOWED_ORIGINS entry "${entry}" must be HTTPS and non-localhost in production.`
+          );
         }
+      } catch {
+        errors.push(`CORS_ALLOWED_ORIGINS entry "${entry}" is not a valid URL.`);
       }
     }
-    if (
-      appOrigin &&
-      !corsEntries.some((entry) => entry.replace(/\/+$/, "") === appOrigin)
-    ) {
-      errors.push(
-        `CORS_ALLOWED_ORIGINS does not include QUILL_APP_URL (${appOrigin}).`
-      );
-    }
+  }
+
+  const crossSiteCookiesEnabled = env.CROSS_SITE_COOKIES === "true";
+  if (crossSiteCookiesEnabled && corsEntries.length === 0) {
+    errors.push(
+      "CORS_ALLOWED_ORIGINS must include external frontend origins when CROSS_SITE_COOKIES=true."
+    );
+  } else if (
+    appOrigin &&
+    corsEntries.length > 0 &&
+    !corsEntries.some((entry) => entry.replace(/\/+$/, "") === appOrigin)
+  ) {
+    warnings.push(
+      `CORS_ALLOWED_ORIGINS does not include QUILL_APP_URL (${appOrigin}). Same-origin requests still succeed cleanly.`
+    );
   }
 
   if (env.ALLOW_VERCEL_PREVIEW_ORIGINS === "true") {
     warnings.push(
       "ALLOW_VERCEL_PREVIEW_ORIGINS=true trusts all *.vercel.app origins; prefer scoped CORS_PREVIEW_ORIGIN_PATTERNS."
-    );
-  }
-
-  const crossSiteCookiesEnabled = env.CROSS_SITE_COOKIES === "true";
-  if (authOrigin && appOrigin && authOrigin !== appOrigin && !crossSiteCookiesEnabled) {
-    errors.push(
-      "CROSS_SITE_COOKIES must be 'true' when BETTER_AUTH_URL and QUILL_APP_URL use different HTTPS domains."
     );
   }
 
@@ -180,7 +202,7 @@ export function auditProductionEnvironment(
   });
   if (emailReadiness.provider === "disabled") {
     warnings.push(
-      "EMAIL_PROVIDER is 'disabled'; verification, password reset, and newsletter confirmation emails will not be delivered."
+      "EMAIL_PROVIDER is 'disabled'; Supabase built-in auth mail handles verification/reset links, while newsletter confirmation emails require configuring a custom provider."
     );
   } else if (!emailReadiness.configured) {
     errors.push(
@@ -191,47 +213,33 @@ export function auditProductionEnvironment(
     );
   }
 
-  // 5. Vercel Blob Media Storage
-  const blobConfigured = isBlobStorageConfigured(env);
-  if (!blobConfigured) {
-    warnings.push(
-      "BLOB_READ_WRITE_TOKEN is unset; /api/v1/admin/media uploads will return 503."
-    );
-  }
-
-  // 6. Frontend Cache Revalidation Webhook
+  // 5. Cache Revalidation Webhook (optional in unified deployment)
   const revalidateUrl = env.FRONTEND_REVALIDATE_URL?.trim() ?? "";
   const revalidateSecret = env.REVALIDATE_SECRET?.trim() ?? "";
   let revalidationConfigured = false;
   if (revalidateUrl || revalidateSecret) {
-    if (!revalidateUrl) {
-      errors.push(
-        "REVALIDATE_SECRET is set without FRONTEND_REVALIDATE_URL."
+    if (revalidateSecret && !revalidateUrl) {
+      warnings.push(
+        "REVALIDATE_SECRET is set without FRONTEND_REVALIDATE_URL; webhook fan-out is skipped while in-process revalidatePath remains active."
       );
-    } else if (!revalidateSecret || revalidateSecret.length < 16) {
+    } else if (revalidateUrl && (!revalidateSecret || revalidateSecret.length < 16)) {
       errors.push(
         "REVALIDATE_SECRET must be at least 16 characters when FRONTEND_REVALIDATE_URL is configured."
       );
-    } else if (!isAllowedExternalEndpointUrl(revalidateUrl, "production")) {
+    } else if (
+      revalidateUrl &&
+      !isAllowedExternalEndpointUrl(revalidateUrl, "production")
+    ) {
       errors.push(
         "FRONTEND_REVALIDATE_URL must be a valid HTTPS URL in production."
       );
-    } else {
+    } else if (revalidateUrl && revalidateSecret.length >= 16) {
       revalidationConfigured = true;
     }
-  } else {
-    warnings.push(
-      "FRONTEND_REVALIDATE_URL / REVALIDATE_SECRET are unset; cross-app ISR cache invalidation webhooks are inactive."
-    );
   }
 
-  // 7. Optional Google OAuth readiness (incomplete partial config fails loudly)
-  const googleReadiness = getGoogleOAuthReadiness(env);
-  if (googleReadiness.partial) {
-    errors.push(
-      `Incomplete Google OAuth configuration: missing ${googleReadiness.missingFields.join(", ")}.`
-    );
-  }
+  const googleOAuthConfigured =
+    supabaseAuthConfigured && env.SUPABASE_GOOGLE_OAUTH_ENABLED !== "false";
 
   return {
     ready: errors.length === 0,
@@ -239,12 +247,13 @@ export function auditProductionEnvironment(
     warnings,
     summary: {
       databaseConfigured,
-      authConfigured: Boolean(authSecret.length >= 32 && authOrigin),
-      googleOAuthConfigured: googleReadiness.configured,
+      supabaseAuthConfigured,
+      supabaseStorageConfigured,
+      storageBucket: supabaseReadiness.storageBucket,
+      googleOAuthConfigured,
       crossSiteCookiesEnabled,
       emailProvider: emailReadiness.provider,
       emailConfigured: emailReadiness.configured,
-      blobStorageConfigured: blobConfigured,
       revalidationConfigured,
     },
   };

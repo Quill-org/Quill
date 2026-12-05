@@ -52,39 +52,43 @@ test("Google OAuth config helpers distinguish disabled, partial, and active setu
   assert.equal(isPublicOAuthCallbackPath(undefined), false);
 });
 
-test("Production environment audit rejects partial Google OAuth configuration", () => {
-  const partialReport = auditProductionEnvironment({
+test("Production environment audit reflects Supabase OAuth readiness and disabled toggle", () => {
+  const disabledReport = auditProductionEnvironment({
     DATABASE_URL:
-      "postgresql://user:pass@ep-cool-river-1234-pooler.us-east-2.aws.neon.tech/quill?sslmode=require",
-    BETTER_AUTH_SECRET: "a".repeat(64),
-    BETTER_AUTH_URL: "https://api.quill.example.com",
-    QUILL_APP_URL: "https://quill-gules-seven.vercel.app",
-    CORS_ALLOWED_ORIGINS: "https://quill-gules-seven.vercel.app",
-    CROSS_SITE_COOKIES: "true",
-    GOOGLE_CLIENT_ID: "only-id-set.apps.googleusercontent.com",
+      "postgresql://postgres.projref:pass@aws-0-eu-central-1.pooler.supabase.com:6543/postgres?pgbouncer=true",
+    NEXT_PUBLIC_SUPABASE_URL: "https://projref.supabase.co",
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: "a".repeat(32),
+    SUPABASE_SERVICE_ROLE_KEY: "b".repeat(32),
+    QUILL_APP_URL: "https://quill-ten-theta.vercel.app",
+    SUPABASE_GOOGLE_OAUTH_ENABLED: "false",
   });
 
-  assert.equal(partialReport.ready, false);
-  assert.ok(partialReport.errors.some((e) => e.includes("GOOGLE_CLIENT_SECRET")));
-  assert.equal(partialReport.summary.googleOAuthConfigured, false);
+  assert.equal(disabledReport.ready, true);
+  assert.equal(disabledReport.summary.googleOAuthConfigured, false);
+
+  const missingSupabase = auditProductionEnvironment({
+    DATABASE_URL:
+      "postgresql://postgres.projref:pass@aws-0-eu-central-1.pooler.supabase.com:6543/postgres?pgbouncer=true",
+    NEXT_PUBLIC_SUPABASE_URL: "https://projref.supabase.co",
+    QUILL_APP_URL: "https://quill-ten-theta.vercel.app",
+  });
+  assert.equal(missingSupabase.ready, false);
+  assert.equal(missingSupabase.summary.googleOAuthConfigured, false);
 
   const completeReport = auditProductionEnvironment({
     DATABASE_URL:
-      "postgresql://user:pass@ep-cool-river-1234-pooler.us-east-2.aws.neon.tech/quill?sslmode=require",
-    BETTER_AUTH_SECRET: "a".repeat(64),
-    BETTER_AUTH_URL: "https://api.quill.example.com",
-    QUILL_APP_URL: "https://quill-gules-seven.vercel.app",
-    CORS_ALLOWED_ORIGINS: "https://quill-gules-seven.vercel.app",
-    CROSS_SITE_COOKIES: "true",
-    GOOGLE_CLIENT_ID: "123.apps.googleusercontent.com",
-    GOOGLE_CLIENT_SECRET: "GOCSPX-secret",
+      "postgresql://postgres.projref:pass@aws-0-eu-central-1.pooler.supabase.com:6543/postgres?pgbouncer=true",
+    NEXT_PUBLIC_SUPABASE_URL: "https://projref.supabase.co",
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: "a".repeat(32),
+    SUPABASE_SERVICE_ROLE_KEY: "b".repeat(32),
+    QUILL_APP_URL: "https://quill-ten-theta.vercel.app",
   });
 
   assert.equal(completeReport.ready, true);
   assert.equal(completeReport.summary.googleOAuthConfigured, true);
 });
 
-test("Session persistence defaults to 30 days and social sign-in rememberMe toggles dontRememberToken", () => {
+test("Session persistence defaults to 30 days and social sign-in rememberMe toggles dontRememberCookie", () => {
   assert.equal(SESSION_EXPIRES_IN_SECONDS, 60 * 60 * 24 * 30);
 
   assert.equal(resolveSocialRememberMe(undefined), true);
@@ -107,12 +111,18 @@ test("Session persistence defaults to 30 days and social sign-in rememberMe togg
     true
   );
 
-  const authSource = fs.readFileSync(
-    path.join(process.cwd(), "src", "server", "lib", "auth.ts"),
+  const bridgeSource = fs.readFileSync(
+    path.join(process.cwd(), "src", "server", "lib", "supabase", "auth-bridge.ts"),
     "utf8"
   );
-  assert.match(authSource, /expiresIn:\s*SESSION_EXPIRES_IN_SECONDS/);
-  assert.match(authSource, /ctx\.path === "\/sign-in\/social"/);
-  assert.match(authSource, /resolveSocialRememberMe\(ctx\.body\)/);
-  assert.match(authSource, /dontRememberToken/);
+  assert.match(bridgeSource, /SESSION_EXPIRES_IN_SECONDS/);
+  assert.match(bridgeSource, /DONT_REMEMBER_COOKIE_NAME/);
+
+  const authRouteSource = fs.readFileSync(
+    path.join(process.cwd(), "src", "app", "api", "auth", "[...all]", "route.ts"),
+    "utf8"
+  );
+  assert.match(authRouteSource, /signInWithOAuth/);
+  assert.match(authRouteSource, /resolveSocialRememberMe\(body\)/);
+  assert.match(authRouteSource, /sessionOnly:\s*!rememberMe/);
 });

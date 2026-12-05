@@ -114,13 +114,13 @@ export async function POST(request: Request) {
     };
 
     if (input.tagIds.length > 0) {
-      await db.batch([
-        db.insert(opportunities).values(oppValues),
-        db
+      await db.transaction(async (tx) => {
+        await tx.insert(opportunities).values(oppValues);
+        await tx
           .insert(opportunityTags)
           .values(input.tagIds.map((tagId) => ({ opportunityId: id, tagId })))
-          .onConflictDoNothing(),
-      ]);
+          .onConflictDoNothing();
+      });
     } else {
       await db.insert(opportunities).values(oppValues);
     }

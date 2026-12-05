@@ -5,7 +5,8 @@ import { NewsErrorState } from "@/components/NewsErrorState";
 import { NewsFilterView } from "@/components/NewsFilterView";
 import { toSafeNewsErrorMessage } from "@/lib/api";
 import { buildPageMetadata } from "@/lib/site";
-import { getNewsArticles, runServiceResult } from "@/services";
+import { runServiceResult } from "@/services";
+import { getServerNewsArticles as getNewsArticles } from "@/server/services/public-read.service";
 
 export const dynamic = "force-dynamic";
 

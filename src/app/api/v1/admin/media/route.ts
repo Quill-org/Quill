@@ -5,7 +5,7 @@ import { mediaAssets } from "@/server/db/schema";
 import { apiError, apiSuccess } from "@/server/lib/api-response";
 import { logAuditEvent } from "@/server/lib/audit";
 import { requireStaffApiSession } from "@/server/lib/auth-guards";
-import { deleteMediaFromBlob } from "@/server/lib/external/blob";
+import { deleteMediaFromStorage } from "@/server/lib/external/storage";
 import { uploadValidatedImageAsset } from "@/server/lib/media-upload";
 import { ContentServiceError } from "@/server/types/service";
 
@@ -64,7 +64,7 @@ export async function DELETE(request: Request) {
       throw new ContentServiceError("NOT_FOUND", "Media asset not found.");
     }
 
-    await deleteMediaFromBlob(rows[0].url);
+    await deleteMediaFromStorage(rows[0].url);
     await db.delete(mediaAssets).where(eq(mediaAssets.id, id));
 
     await logAuditEvent({

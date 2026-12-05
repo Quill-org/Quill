@@ -1,19 +1,49 @@
 import { NextRequest, NextResponse } from "next/server";
 import { applyCorsHeaders } from "@/server/lib/cors";
+import {
+  applyPendingAuthCookies,
+  createSupabaseRequestClient,
+  isSupabaseAuthConfigured,
+} from "@/server/lib/supabase/clients";
 
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const origin = request.headers.get("origin");
+  const isApiRoute = request.nextUrl.pathname.startsWith("/api/");
 
-  if (request.method === "OPTIONS") {
+  if (isApiRoute && request.method === "OPTIONS") {
     const headers = applyCorsHeaders(new Headers(), origin);
     return new NextResponse(null, { status: 204, headers });
   }
 
   const response = NextResponse.next();
-  applyCorsHeaders(response.headers, origin);
+
+  if (isApiRoute) {
+    applyCorsHeaders(response.headers, origin);
+    return response;
+  }
+
+  const cookieHeader = request.headers.get("cookie") ?? "";
+  if (isSupabaseAuthConfigured() && cookieHeader.includes("sb-")) {
+    try {
+      const { supabase, getPendingCookies, getPendingHeaders } =
+        createSupabaseRequestClient(request);
+      await supabase.auth.getUser();
+      applyPendingAuthCookies(
+        response,
+        getPendingCookies(),
+        getPendingHeaders()
+      );
+    } catch {
+      // Never block page navigation on transient session refresh errors
+    }
+  }
+
   return response;
 }
 
 export const config = {
-  matcher: ["/api/:path*"],
+  matcher: [
+    "/api/:path*",
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+  ],
 };

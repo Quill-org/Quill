@@ -11,7 +11,8 @@ import { NewsSection } from "@/components/NewsSection";
 import { OpportunitiesSection } from "@/components/OpportunitiesSection";
 import { toSafeHomepageErrorMessage } from "@/lib/api";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
-import { getHomepageData, runServiceResult } from "@/services";
+import { runServiceResult } from "@/services";
+import { getServerHomepageData as getHomepageData } from "@/server/services/public-read.service";
 
 export const dynamic = "force-dynamic";
 

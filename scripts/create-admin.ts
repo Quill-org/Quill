@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "../src/server/db";
 import { user } from "../src/server/db/schema";
-import { getAuth } from "../src/server/lib/auth";
+import { createStaffAccountWithSupabase } from "../src/server/lib/supabase/auth-bridge";
 
 async function main() {
   const email = process.argv[2] || process.env.ADMIN_SEED_EMAIL;
@@ -37,19 +37,12 @@ async function main() {
     return;
   }
 
-  const created = await getAuth().api.createUser({
-    body: {
-      email,
-      password,
-      name,
-      role,
-    },
+  await createStaffAccountWithSupabase({
+    email,
+    password,
+    name,
+    role,
   });
-
-  await db
-    .update(user)
-    .set({ role, emailVerified: true })
-    .where(eq(user.id, created.user.id));
 
   console.log(`Created ${role} user: ${email}`);
 }
