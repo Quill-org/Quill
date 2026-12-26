@@ -7,6 +7,7 @@ import { logAuditEvent } from "@/server/lib/audit";
 import { requireStaffApiSession } from "@/server/lib/auth-guards";
 import { deleteMediaFromStorage } from "@/server/lib/external/storage";
 import { uploadValidatedImageAsset } from "@/server/lib/media-upload";
+import { parseMultipartFormData } from "@/server/lib/request";
 import { ContentServiceError } from "@/server/types/service";
 
 export async function GET(request: Request) {
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const staff = await requireStaffApiSession(request);
-    const formData = await request.formData();
+    const formData = await parseMultipartFormData(request);
     const uploaded = await uploadValidatedImageAsset({
       file: formData.get("file"),
       folder: "editorial",

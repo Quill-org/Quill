@@ -6,6 +6,7 @@ import { session, user, verification } from "@/server/db/schema";
 import { inspectAuthenticatedRequestSession } from "@/server/lib/auth-guards";
 import {
   EMAIL_VERIFICATION_EXPIRES_SECONDS,
+  getGoogleOAuthConfig,
   resolveSocialRememberMe,
 } from "@/server/lib/auth-oauth";
 import {
@@ -70,7 +71,6 @@ async function enforceAuthRateLimit(
 
 function resolveRequestOrigin(request: Request): string {
   const configured =
-    process.env.BETTER_AUTH_URL?.trim() ||
     process.env.QUILL_APP_URL?.trim() ||
     process.env.NEXT_PUBLIC_SITE_URL?.trim();
   if (configured) {
@@ -140,6 +140,18 @@ async function handleGetSession(request: Request): Promise<NextResponse> {
   }
 
   if (!resolved.authenticated || !resolved.user || !resolved.sessionRecord) {
+    if (resolved.sessionRevoked) {
+      const { supabase, getPendingCookies, getPendingHeaders } =
+        createSupabaseRequestClient(request);
+      await supabase.auth.signOut().catch(() => {});
+      const res = NextResponse.json(null, { status: 200 });
+      applyPendingAuthCookies(
+        res,
+        [...getPendingCookies(), ...clearQuillSessionCookies()],
+        getPendingHeaders()
+      );
+      return res;
+    }
     const res = NextResponse.json(null, { status: 200 });
     applyPendingAuthCookies(
       res,
@@ -260,8 +272,9 @@ async function handleSignUpEmail(request: Request): Promise<NextResponse> {
     });
   }
 
-  // Native Supabase Auth signup + Supabase email delivery
-  const { supabase } = createSupabaseRequestClient(request);
+  // Native Supabase Auth signup + Supabase email delivery (forward PKCE cookies to browser)
+  const { supabase, getPendingCookies, getPendingHeaders } =
+    createSupabaseRequestClient(request);
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
@@ -296,10 +309,12 @@ async function handleSignUpEmail(request: Request): Promise<NextResponse> {
   // If Supabase auto-confirm is off, Supabase Auth dispatches the confirmation email automatically
   const supabaseMailActive = !data.user.email_confirmed_at;
 
-  return NextResponse.json({
+  const res = NextResponse.json({
     user: serializeQuillUser(quillUser),
     emailDeliveryConfigured: supabaseMailActive,
   });
+  applyPendingAuthCookies(res, getPendingCookies(), getPendingHeaders());
+  return res;
 }
 
 async function handleSignInEmail(request: Request): Promise<NextResponse> {
@@ -389,6 +404,8 @@ async function handleSignInEmail(request: Request): Promise<NextResponse> {
   return res;
 }
 
+const GOOGLE_OAUTH_STATE_COOKIE = "quill_oauth_state";
+
 async function handleSignInSocial(request: Request): Promise<NextResponse> {
   const rlBlocked = await enforceAuthRateLimit(request, "sign-in-social", 20, 300);
   if (rlBlocked) return rlBlocked;
@@ -418,6 +435,45 @@ async function handleSignInSocial(request: Request): Promise<NextResponse> {
   const nextTarget = sanitizeRedirectTarget(body.callbackURL, origin, "/");
   const nextUrl = new URL(nextTarget);
   const nextPath = `${nextUrl.pathname}${nextUrl.search}` || "/";
+
+  // Prefer direct first-party Google OAuth so Google shows the app domain
+  // instead of `<project-ref>.supabase.co` on the account chooser screen.
+  const googleConfig = getGoogleOAuthConfig();
+  if (googleConfig) {
+    const state = crypto.randomBytes(24).toString("base64url");
+    const statePayload = Buffer.from(
+      JSON.stringify({ state, nextPath, rememberMe }),
+      "utf8"
+    ).toString("base64url");
+
+    const googleAuthUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    googleAuthUrl.searchParams.set("client_id", googleConfig.clientId);
+    googleAuthUrl.searchParams.set(
+      "redirect_uri",
+      `${origin}/api/auth/callback/google`
+    );
+    googleAuthUrl.searchParams.set("response_type", "code");
+    googleAuthUrl.searchParams.set("scope", "openid email profile");
+    googleAuthUrl.searchParams.set("prompt", "select_account");
+    googleAuthUrl.searchParams.set("state", state);
+
+    const res = NextResponse.json({
+      url: googleAuthUrl.toString(),
+      redirect: false,
+    });
+    applyPendingAuthCookies(res, [
+      {
+        name: GOOGLE_OAUTH_STATE_COOKIE,
+        value: statePayload,
+        options: {
+          path: "/",
+          httpOnly: true,
+          maxAge: 600,
+        },
+      },
+    ]);
+    return res;
+  }
 
   const callbackUrl = new URL(`${origin}/api/auth/callback`);
   callbackUrl.searchParams.set("next", nextPath);
@@ -449,6 +505,147 @@ async function handleSignInSocial(request: Request): Promise<NextResponse> {
 
   const res = NextResponse.json({ url: data.url, redirect: false });
   applyPendingAuthCookies(res, getPendingCookies(), getPendingHeaders());
+  return res;
+}
+
+async function handleDirectGoogleCallback(request: Request): Promise<NextResponse> {
+  const url = new URL(request.url);
+  const origin = resolveRequestOrigin(request);
+  const code = url.searchParams.get("code")?.trim() ?? "";
+  const stateParam = url.searchParams.get("state")?.trim() ?? "";
+  const oauthError =
+    url.searchParams.get("error_description") ?? url.searchParams.get("error");
+
+  const clearStateCookie = {
+    name: GOOGLE_OAUTH_STATE_COOKIE,
+    value: "",
+    options: { path: "/", httpOnly: true, maxAge: 0 },
+  };
+
+  if (oauthError) {
+    const res = NextResponse.redirect(`${origin}/login?error=oauth_error`);
+    applyPendingAuthCookies(res, [clearStateCookie]);
+    return res;
+  }
+
+  const googleConfig = getGoogleOAuthConfig();
+  if (!googleConfig) {
+    const res = NextResponse.redirect(`${origin}/login?error=oauth_not_configured`);
+    applyPendingAuthCookies(res, [clearStateCookie]);
+    return res;
+  }
+
+  const rawStateCookie = getCookieFromHeader(
+    request.headers.get("cookie"),
+    GOOGLE_OAUTH_STATE_COOKIE
+  );
+  let nextPath = "/";
+  let rememberMe = true;
+  let stateValid = false;
+
+  if (rawStateCookie && stateParam) {
+    try {
+      const parsed = JSON.parse(
+        Buffer.from(rawStateCookie, "base64url").toString("utf8")
+      ) as { state?: unknown; nextPath?: unknown; rememberMe?: unknown };
+      if (typeof parsed.state === "string" && parsed.state.length > 0) {
+        const expectedDigest = crypto
+          .createHash("sha256")
+          .update(parsed.state)
+          .digest();
+        const receivedDigest = crypto
+          .createHash("sha256")
+          .update(stateParam)
+          .digest();
+        stateValid = crypto.timingSafeEqual(expectedDigest, receivedDigest);
+      }
+      if (typeof parsed.nextPath === "string") {
+        nextPath = parsed.nextPath;
+      }
+      if (typeof parsed.rememberMe === "boolean") {
+        rememberMe = parsed.rememberMe;
+      }
+    } catch {
+      stateValid = false;
+    }
+  }
+
+  if (!code || !stateValid) {
+    const res = NextResponse.redirect(`${origin}/login?error=oauth_state_invalid`);
+    applyPendingAuthCookies(res, [clearStateCookie]);
+    return res;
+  }
+
+  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      code,
+      client_id: googleConfig.clientId,
+      client_secret: googleConfig.clientSecret,
+      redirect_uri: `${origin}/api/auth/callback/google`,
+      grant_type: "authorization_code",
+    }),
+  });
+
+  if (!tokenRes.ok) {
+    const res = NextResponse.redirect(`${origin}/login?error=auth_callback_failed`);
+    applyPendingAuthCookies(res, [clearStateCookie]);
+    return res;
+  }
+
+  const tokens = (await tokenRes.json().catch(() => null)) as {
+    id_token?: string;
+  } | null;
+  if (!tokens?.id_token) {
+    const res = NextResponse.redirect(`${origin}/login?error=auth_callback_failed`);
+    applyPendingAuthCookies(res, [clearStateCookie]);
+    return res;
+  }
+
+  const { supabase, getPendingCookies, getPendingHeaders } =
+    createSupabaseRequestClient(request);
+  const { data, error } = await supabase.auth.signInWithIdToken({
+    provider: "google",
+    token: tokens.id_token,
+  });
+
+  if (error || !data.user) {
+    console.error("[Direct Google OAuth] Supabase ID token sign-in failed:", error?.message);
+    const res = NextResponse.redirect(`${origin}/login?error=auth_callback_failed`);
+    applyPendingAuthCookies(res, [clearStateCookie]);
+    return res;
+  }
+
+  const quillUser = await syncSupabaseUserToQuillRecord(data.user, {
+    forceEmailVerified: true,
+  });
+
+  if (isUserBanned(quillUser)) {
+    await supabase.auth.signOut().catch(() => {});
+    const res = NextResponse.redirect(`${origin}/login?error=banned`);
+    applyPendingAuthCookies(
+      res,
+      [clearStateCookie, ...clearQuillSessionCookies()],
+      getPendingHeaders()
+    );
+    return res;
+  }
+
+  const sess = await createQuillSessionRecord({
+    userId: quillUser.id,
+    request,
+    rememberMe,
+  });
+
+  const redirectDest = sanitizeRedirectTarget(nextPath, origin, "/");
+  const res = NextResponse.redirect(redirectDest);
+  applyPendingAuthCookies(
+    res,
+    [clearStateCookie, ...getPendingCookies(), ...sess.cookies],
+    getPendingHeaders(),
+    { sessionOnly: !rememberMe }
+  );
   return res;
 }
 
@@ -486,10 +683,11 @@ async function handleOAuthAndLinkCallback(request: Request): Promise<NextRespons
     const otpType = (
       linkType === "recovery" ||
       linkType === "signup" ||
+      linkType === "magiclink" ||
       linkType === "email"
         ? linkType
         : "email"
-    ) as "recovery" | "signup" | "email";
+    ) as "recovery" | "signup" | "magiclink" | "email";
     const { data, error } = await supabase.auth.verifyOtp({
       token_hash: tokenHash,
       type: otpType,
@@ -620,31 +818,39 @@ async function handleSendVerificationEmail(
 
   const origin = resolveRequestOrigin(request);
   if (isTransactionalEmailConfigured()) {
-    const adminClient = getSupabaseAdminClient();
-    const { data, error } = await adminClient.auth.admin.generateLink({
-      type: "magiclink",
-      email,
-      options: {
-        redirectTo: `${origin}/verify-email`,
-      },
-    });
+    const existingRows = await getDb()
+      .select({ id: user.id, emailVerified: user.emailVerified })
+      .from(user)
+      .where(eq(user.email, email))
+      .limit(1);
 
-    if (!error && data.user) {
-      const quillUser = await syncSupabaseUserToQuillRecord(data.user);
-      const token = data.properties?.hashed_token || "";
-      const verifyUrl = token
-        ? `${origin}/verify-email?token=${encodeURIComponent(token)}&type=email`
-        : data.properties?.action_link || `${origin}/verify-email`;
-
-      await dispatchVerificationEmail({
-        user: {
-          id: quillUser.id,
-          email: quillUser.email,
-          name: quillUser.name,
+    if (existingRows.length > 0 && !existingRows[0].emailVerified) {
+      const adminClient = getSupabaseAdminClient();
+      const { data, error } = await adminClient.auth.admin.generateLink({
+        type: "magiclink",
+        email,
+        options: {
+          redirectTo: `${origin}/verify-email`,
         },
-        url: verifyUrl,
-        token,
       });
+
+      if (!error && data.user) {
+        const quillUser = await syncSupabaseUserToQuillRecord(data.user);
+        const token = data.properties?.hashed_token || "";
+        const verifyUrl = token
+          ? `${origin}/verify-email?token=${encodeURIComponent(token)}&type=magiclink`
+          : data.properties?.action_link || `${origin}/verify-email`;
+
+        await dispatchVerificationEmail({
+          user: {
+            id: quillUser.id,
+            email: quillUser.email,
+            name: quillUser.name,
+          },
+          url: verifyUrl,
+          token,
+        });
+      }
     }
 
     return NextResponse.json({
@@ -653,7 +859,8 @@ async function handleSendVerificationEmail(
     });
   }
 
-  const { supabase } = createSupabaseRequestClient(request);
+  const { supabase, getPendingCookies, getPendingHeaders } =
+    createSupabaseRequestClient(request);
   await supabase.auth.resend({
     type: "signup",
     email,
@@ -662,10 +869,12 @@ async function handleSendVerificationEmail(
     },
   });
 
-  return NextResponse.json({
+  const res = NextResponse.json({
     status: true,
     emailDeliveryConfigured: true,
   });
+  applyPendingAuthCookies(res, getPendingCookies(), getPendingHeaders());
+  return res;
 }
 
 async function handleVerifyEmail(request: Request): Promise<NextResponse> {
@@ -705,10 +914,12 @@ async function handleVerifyEmail(request: Request): Promise<NextResponse> {
   const { supabase, getPendingCookies, getPendingHeaders } =
     createSupabaseRequestClient(request);
 
-  const typesToTry: Array<"signup" | "email"> =
-    explicitType === "email"
-      ? ["email", "signup"]
-      : ["signup", "email"];
+  const typesToTry: Array<"signup" | "magiclink" | "email"> =
+    explicitType === "magiclink"
+      ? ["magiclink", "email", "signup"]
+      : explicitType === "email"
+        ? ["email", "magiclink", "signup"]
+        : ["signup", "magiclink", "email"];
 
   let verifiedUser = null;
   for (const otpType of typesToTry) {
@@ -821,15 +1032,18 @@ async function handleRequestPasswordReset(
     });
   }
 
-  const { supabase } = createSupabaseRequestClient(request);
+  const { supabase, getPendingCookies, getPendingHeaders } =
+    createSupabaseRequestClient(request);
   await supabase.auth.resetPasswordForEmail(email, {
     redirectTo: `${origin}/api/auth/callback?next=/reset-password&type=recovery`,
   });
 
-  return NextResponse.json({
+  const res = NextResponse.json({
     status: true,
     emailDeliveryConfigured: true,
   });
+  applyPendingAuthCookies(res, getPendingCookies(), getPendingHeaders());
+  return res;
 }
 
 async function handleResetPassword(request: Request): Promise<NextResponse> {
@@ -917,6 +1131,9 @@ export async function GET(request: Request) {
   try {
     if (subpath === "/get-session") {
       return await handleGetSession(request);
+    }
+    if (subpath === "/callback/google") {
+      return await handleDirectGoogleCallback(request);
     }
     if (subpath === "/callback") {
       return await handleOAuthAndLinkCallback(request);

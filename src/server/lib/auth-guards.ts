@@ -58,6 +58,7 @@ export interface SessionGuardOptions {
 export interface ResolvedRequestSession {
   authenticated: boolean;
   banned: boolean;
+  sessionRevoked?: boolean;
   user: SyncedQuillUser | null;
   supabaseUserId: string | null;
   sessionRecord: {
@@ -120,6 +121,7 @@ export async function inspectAuthenticatedRequestSession(
       return {
         authenticated: false,
         banned: false,
+        sessionRevoked: true,
         user: null,
         supabaseUserId: data.user.id,
         sessionRecord: null,
@@ -237,6 +239,7 @@ export async function requireStaffApiSession(
   requiredRole?: StaffRole
 ): Promise<StaffSession> {
   const session = await requireAuthenticatedSession(request, {
+    requireVerifiedEmail: true,
     authoritative: true,
   });
 

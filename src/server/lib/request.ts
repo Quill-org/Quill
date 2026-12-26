@@ -48,3 +48,16 @@ export async function parseJsonBody(
     );
   }
 }
+
+export async function parseMultipartFormData(
+  request: Request
+): Promise<FormData> {
+  try {
+    return await request.formData();
+  } catch {
+    throw new ContentServiceError(
+      "VALIDATION_ERROR",
+      "Request must be valid multipart/form-data."
+    );
+  }
+}

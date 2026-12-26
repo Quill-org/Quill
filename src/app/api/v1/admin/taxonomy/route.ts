@@ -5,6 +5,7 @@ import { authors, categories, tags } from "@/server/db/schema";
 import { apiError, apiSuccess } from "@/server/lib/api-response";
 import { logAuditEvent } from "@/server/lib/audit";
 import { requireStaffApiSession } from "@/server/lib/auth-guards";
+import { parseJsonBody } from "@/server/lib/request";
 import { slugify } from "@/server/lib/utils";
 import {
   authorInputSchema,
@@ -40,7 +41,10 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const staff = await requireStaffApiSession(request);
-    const body = (await request.json()) as { kind?: string; data?: unknown };
+    const body = (await parseJsonBody(request, 8192)) as {
+      kind?: string;
+      data?: unknown;
+    };
     const db = getDb();
 
     if (body.kind === "category") {

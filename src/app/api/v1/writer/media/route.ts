@@ -3,6 +3,7 @@ import { apiError, apiSuccess } from "@/server/lib/api-response";
 import { requirePermissionSession } from "@/server/lib/auth-guards";
 import { uploadValidatedImageAsset } from "@/server/lib/media-upload";
 import { checkRateLimit, getClientIp } from "@/server/lib/rate-limit";
+import { parseMultipartFormData } from "@/server/lib/request";
 import { ContentServiceError } from "@/server/types/service";
 
 export async function POST(request: Request) {
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const formData = await request.formData();
+    const formData = await parseMultipartFormData(request);
     const uploaded = await uploadValidatedImageAsset({
       file: formData.get("file"),
       folder: `writer/${authSession.user.id}`,

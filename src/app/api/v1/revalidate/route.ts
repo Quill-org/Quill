@@ -24,6 +24,12 @@ function timingSafeSecretEqual(
 export async function POST(request: Request) {
   try {
     const secret = process.env.REVALIDATE_SECRET?.trim() ?? "";
+    if (!secret) {
+      throw new ContentServiceError(
+        "SERVICE_UNAVAILABLE",
+        "Cache revalidation is not configured."
+      );
+    }
     const authHeader = request.headers.get("authorization");
     if (!timingSafeSecretEqual(authHeader, secret)) {
       throw new ContentServiceError("UNAUTHORIZED", "Invalid revalidation token.");

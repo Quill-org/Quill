@@ -5,6 +5,7 @@ import { opportunities, opportunityTags } from "@/server/db/schema";
 import { apiError, apiSuccess } from "@/server/lib/api-response";
 import { logAuditEvent } from "@/server/lib/audit";
 import { requireStaffApiSession } from "@/server/lib/auth-guards";
+import { parseJsonBody } from "@/server/lib/request";
 import { slugify } from "@/server/lib/utils";
 import { opportunityInputSchema } from "@/server/lib/validation/schemas";
 import { revalidatePublicContent } from "@/server/services/cache";
@@ -49,7 +50,7 @@ export async function PATCH(
   try {
     const staff = await requireStaffApiSession(request);
     const { id } = await context.params;
-    const body = await request.json();
+    const body = await parseJsonBody(request, 120_000);
     const parsed = opportunityInputSchema.partial().safeParse(body);
     if (!parsed.success) {
       throw new ContentServiceError(

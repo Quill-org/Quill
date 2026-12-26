@@ -6,6 +6,7 @@ import { opportunities, opportunityTags } from "@/server/db/schema";
 import { apiError, apiSuccess } from "@/server/lib/api-response";
 import { logAuditEvent } from "@/server/lib/audit";
 import { requireStaffApiSession } from "@/server/lib/auth-guards";
+import { parseJsonBody } from "@/server/lib/request";
 import { slugify } from "@/server/lib/utils";
 import { opportunityInputSchema } from "@/server/lib/validation/schemas";
 import { revalidatePublicContent } from "@/server/services/cache";
@@ -20,13 +21,24 @@ export async function GET(request: Request) {
     const statusParam = searchParams.get("status");
     const typeParam = searchParams.get("type");
 
+    const rawPage = Number(searchParams.get("page"));
+    const rawPageSize = Number(searchParams.get("pageSize"));
+    const page =
+      Number.isFinite(rawPage) && rawPage >= 1
+        ? Math.min(10_000, Math.floor(rawPage))
+        : 1;
+    const pageSize =
+      Number.isFinite(rawPageSize) && rawPageSize >= 1
+        ? Math.min(100, Math.floor(rawPageSize))
+        : 50;
+
     const data = await getAllOpportunities({
       status: (statusParam as OpportunityStatus | "all") || "all",
       opportunityType: (typeParam as OpportunityType) || undefined,
       query: searchParams.get("q") || undefined,
       sort: "latest",
-      page: Number(searchParams.get("page")) || 1,
-      pageSize: Number(searchParams.get("pageSize")) || 50,
+      page,
+      pageSize,
     });
     return apiSuccess(data);
   } catch (err) {
@@ -37,7 +49,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const staff = await requireStaffApiSession(request);
-    const body = await request.json();
+    const body = await parseJsonBody(request, 120_000);
     const parsed = opportunityInputSchema.safeParse(body);
     if (!parsed.success) {
       throw new ContentServiceError(

@@ -181,12 +181,25 @@ export async function syncSupabaseUserToQuillRecord(
         .insert(account)
         .values({
           id: `acc_${crypto.randomUUID()}`,
-          accountId: identityMatch?.id || record.id,
+          accountId: identityMatch?.id || supaUser.id,
           providerId,
           userId: record.id,
         })
         .onConflictDoNothing();
     }
+  }
+
+  // Record explicit Supabase Auth UUID mapping when local user.id differs (e.g. migrated accounts)
+  if (record.id !== supaUser.id && !linkedSet.has("supabase")) {
+    await db
+      .insert(account)
+      .values({
+        id: `acc_${crypto.randomUUID()}`,
+        accountId: supaUser.id,
+        providerId: "supabase",
+        userId: record.id,
+      })
+      .onConflictDoNothing();
   }
 
   const role: UserRole = isValidUserRole(record.role) ? record.role : "reader";
@@ -378,9 +391,15 @@ export async function resolveSupabaseAuthUserId(
     return quillUserId;
   }
   const rows = await getDb()
-    .select({ accountId: account.accountId })
+    .select({ providerId: account.providerId, accountId: account.accountId })
     .from(account)
     .where(eq(account.userId, quillUserId));
+  const explicit = rows.find(
+    (r) => r.providerId === "supabase" && r.accountId && UUID_REGEX.test(r.accountId)
+  );
+  if (explicit) {
+    return explicit.accountId;
+  }
   for (const row of rows) {
     if (row.accountId && UUID_REGEX.test(row.accountId)) {
       return row.accountId;

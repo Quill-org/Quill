@@ -4,6 +4,7 @@ import { newsletterSubscribers } from "@/server/db/schema";
 import { apiError, apiSuccess } from "@/server/lib/api-response";
 import { logAuditEvent } from "@/server/lib/audit";
 import { requireStaffApiSession } from "@/server/lib/auth-guards";
+import { parseJsonBody } from "@/server/lib/request";
 import { ContentServiceError } from "@/server/types/service";
 
 function escapeCsvCell(value: string): string {
@@ -56,7 +57,10 @@ export async function GET(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const staff = await requireStaffApiSession(request);
-    const body = (await request.json()) as { id?: string; status?: string };
+    const body = (await parseJsonBody(request, 2048)) as {
+      id?: string;
+      status?: string;
+    };
     if (
       !body.id ||
       !body.status ||

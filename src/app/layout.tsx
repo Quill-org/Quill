@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, Newsreader } from "next/font/google";
+import { Analytics } from "@vercel/analytics/next";
 import { AuthProvider } from "@/components/AuthProvider";
 import { EngagementProvider } from "@/components/EngagementProvider";
 import { Footer } from "@/components/Footer";
@@ -65,6 +66,7 @@ export default function RootLayout({
             <Footer />
           </EngagementProvider>
         </AuthProvider>
+        <Analytics />
       </body>
     </html>
   );

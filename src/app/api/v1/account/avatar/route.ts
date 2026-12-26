@@ -8,6 +8,7 @@ import {
   uploadValidatedImageAsset,
 } from "@/server/lib/media-upload";
 import { checkRateLimit, getClientIp } from "@/server/lib/rate-limit";
+import { parseMultipartFormData } from "@/server/lib/request";
 import { getPermissionsForRole } from "@/server/lib/roles";
 import { ContentServiceError } from "@/server/types/service";
 
@@ -31,7 +32,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const formData = await request.formData();
+    const formData = await parseMultipartFormData(request);
     const uploaded = await uploadValidatedImageAsset({
       file: formData.get("file"),
       folder: `avatars/${authSession.user.id}`,
