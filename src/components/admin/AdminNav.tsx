@@ -7,6 +7,7 @@ import { ArrowUpRight } from "lucide-react";
 const ADMIN_NAV_LINKS = [
   { href: "/admin", label: "Overview", exact: true },
   { href: "/admin/analytics", label: "Analytics", exact: false },
+  { href: "/admin/applications", label: "Writer Apps", exact: false },
   { href: "/admin/users", label: "Users", exact: false },
   { href: "/admin/content", label: "Content", exact: false },
   { href: "/admin/audit-log", label: "Audit Log", exact: false },
