@@ -1,7 +1,7 @@
 import { desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/server/db";
-import { siteSettings, user } from "@/server/db/schema";
+import { user } from "@/server/db/schema";
 import { apiError, apiSuccess } from "@/server/lib/api-response";
 import {
   parseAdminMutationJsonBody,
@@ -9,19 +9,8 @@ import {
 } from "@/server/lib/admin-route-helpers";
 import { logAuditEvent } from "@/server/lib/audit";
 import { createStaffAccountWithSupabase } from "@/server/lib/supabase/auth-bridge";
-import { revalidatePublicContent } from "@/server/services/cache";
 import { getSiteSettings } from "@/server/services/taxonomy.service";
 import { ContentServiceError } from "@/server/types/service";
-
-const settingsUpdateSchema = z.object({
-  siteName: z.string().trim().min(1).max(60),
-  tagline: z.string().trim().min(3).max(160),
-  heroHeadline: z.string().trim().min(10).max(240),
-  heroSubheadline: z.string().trim().min(10).max(400),
-  announcementText: z.string().trim().max(240),
-  announcementHref: z.string().trim().max(240),
-  contactEmail: z.string().trim().email(),
-});
 
 const createStaffSchema = z.object({
   name: z.string().trim().min(2).max(100),
@@ -58,40 +47,15 @@ export async function GET(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
-    const staff = await requireAdminApiSession(request, "settings:manage", {
+    await requireAdminApiSession(request, "settings:manage", {
       prefix: "admin-settings-update",
       limit: 30,
       windowSeconds: 300,
     });
-    const body = await parseAdminMutationJsonBody(request, 8192);
-    const parsed = settingsUpdateSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new ContentServiceError(
-        "VALIDATION_ERROR",
-        parsed.error.issues[0]?.message || "Invalid settings values."
-      );
-    }
-
-    await getDb()
-      .insert(siteSettings)
-      .values({
-        key: "general",
-        value: parsed.data,
-      })
-      .onConflictDoUpdate({
-        target: siteSettings.key,
-        set: { value: parsed.data },
-      });
-
-    await logAuditEvent({
-      actorUserId: staff.user.id,
-      action: "settings.update",
-      entityType: "site_settings",
-      entityId: "general",
-    });
-
-    revalidatePublicContent();
-    return apiSuccess(parsed.data);
+    throw new ContentServiceError(
+      "FORBIDDEN",
+      "Publication configuration is locked and managed in source code."
+    );
   } catch (err) {
     return apiError(err);
   }

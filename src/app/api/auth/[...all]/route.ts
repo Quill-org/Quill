@@ -441,8 +441,14 @@ async function handleSignInSocial(request: Request): Promise<NextResponse> {
   const googleConfig = getGoogleOAuthConfig();
   if (googleConfig) {
     const state = crypto.randomBytes(24).toString("base64url");
+    const codeVerifier = crypto.randomBytes(32).toString("base64url");
+    const codeChallenge = crypto
+      .createHash("sha256")
+      .update(codeVerifier)
+      .digest("base64url");
+    const nonce = crypto.randomBytes(24).toString("base64url");
     const statePayload = Buffer.from(
-      JSON.stringify({ state, nextPath, rememberMe }),
+      JSON.stringify({ state, nextPath, rememberMe, codeVerifier, nonce }),
       "utf8"
     ).toString("base64url");
 
@@ -456,6 +462,9 @@ async function handleSignInSocial(request: Request): Promise<NextResponse> {
     googleAuthUrl.searchParams.set("scope", "openid email profile");
     googleAuthUrl.searchParams.set("prompt", "select_account");
     googleAuthUrl.searchParams.set("state", state);
+    googleAuthUrl.searchParams.set("code_challenge", codeChallenge);
+    googleAuthUrl.searchParams.set("code_challenge_method", "S256");
+    googleAuthUrl.searchParams.set("nonce", nonce);
 
     const res = NextResponse.json({
       url: googleAuthUrl.toString(),
@@ -541,13 +550,21 @@ async function handleDirectGoogleCallback(request: Request): Promise<NextRespons
   );
   let nextPath = "/";
   let rememberMe = true;
+  let codeVerifier = "";
+  let nonce = "";
   let stateValid = false;
 
   if (rawStateCookie && stateParam) {
     try {
       const parsed = JSON.parse(
         Buffer.from(rawStateCookie, "base64url").toString("utf8")
-      ) as { state?: unknown; nextPath?: unknown; rememberMe?: unknown };
+      ) as {
+        state?: unknown;
+        nextPath?: unknown;
+        rememberMe?: unknown;
+        codeVerifier?: unknown;
+        nonce?: unknown;
+      };
       if (typeof parsed.state === "string" && parsed.state.length > 0) {
         const expectedDigest = crypto
           .createHash("sha256")
@@ -565,12 +582,18 @@ async function handleDirectGoogleCallback(request: Request): Promise<NextRespons
       if (typeof parsed.rememberMe === "boolean") {
         rememberMe = parsed.rememberMe;
       }
+      if (typeof parsed.codeVerifier === "string") {
+        codeVerifier = parsed.codeVerifier;
+      }
+      if (typeof parsed.nonce === "string") {
+        nonce = parsed.nonce;
+      }
     } catch {
       stateValid = false;
     }
   }
 
-  if (!code || !stateValid) {
+  if (!code || !stateValid || !codeVerifier) {
     const res = NextResponse.redirect(`${origin}/login?error=oauth_state_invalid`);
     applyPendingAuthCookies(res, [clearStateCookie]);
     return res;
@@ -585,6 +608,7 @@ async function handleDirectGoogleCallback(request: Request): Promise<NextRespons
       client_secret: googleConfig.clientSecret,
       redirect_uri: `${origin}/api/auth/callback/google`,
       grant_type: "authorization_code",
+      code_verifier: codeVerifier,
     }),
   });
 
@@ -608,6 +632,7 @@ async function handleDirectGoogleCallback(request: Request): Promise<NextRespons
   const { data, error } = await supabase.auth.signInWithIdToken({
     provider: "google",
     token: tokens.id_token,
+    ...(nonce ? { nonce } : {}),
   });
 
   if (error || !data.user) {
