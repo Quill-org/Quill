@@ -1256,7 +1256,7 @@ Mid-Year cohort initial applications open in **early February**, while End-of-Ye
         announcementText:
           "Every article and opportunity on Quill cites its verified primary source with direct institutional links.",
         announcementHref: "/opportunities",
-        contactEmail: "quillorganization@gmail.com",
+        contactEmail: "quillorganisation@gmail.com",
       },
     })
     .onConflictDoNothing();

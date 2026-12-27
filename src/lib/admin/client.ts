@@ -453,7 +453,7 @@ function buildSeedMockSettings(): AdminSiteSettings {
       "Original investigative reporting, policy briefs, and verified fellowships curated for African readers worldwide.",
     announcementText: "Editorial submissions for Q1 fellowships are open.",
     announcementHref: "/discover",
-    contactEmail: "quillorganization@gmail.com",
+    contactEmail: "quillorganisation@gmail.com",
   };
 }
 
