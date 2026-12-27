@@ -61,7 +61,7 @@ const DEFAULT_SETTINGS: SiteSettingsMap = {
   announcementText:
     "Every opportunity listing on Quill is verified against its official source with visible deadline tracking.",
   announcementHref: "/opportunities",
-  contactEmail: "editorial@quill.ng",
+  contactEmail: "quillorganization@gmail.com",
 };
 
 function computeEffectiveStatus(

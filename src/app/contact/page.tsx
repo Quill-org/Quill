@@ -38,7 +38,7 @@ export default function ContactPage() {
             articles and explainers.
           </p>
           <p className="mt-4 text-[14px] font-medium text-[#111827]">
-            editorial@quill.example
+            quillorganization@gmail.com
           </p>
         </div>
 
@@ -54,7 +54,7 @@ export default function ContactPage() {
             call-for-applications links for review.
           </p>
           <p className="mt-4 text-[14px] font-medium text-[#111827]">
-            opportunities@quill.example
+            quillorganization@gmail.com
           </p>
         </div>
       </div>

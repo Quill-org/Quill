@@ -1397,10 +1397,11 @@ export function AccountDashboard() {
               {isAdmin && (
                 <Link
                   href="/admin"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[#111827] bg-[#111827] px-3.5 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#2563EB] hover:border-[#2563EB] transition-colors"
+                  aria-label="Open full console"
+                  title="Open full console"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border border-[#111827] bg-[#111827] text-[#FFFFFF] hover:bg-[#2563EB] hover:border-[#2563EB] transition-colors"
                 >
-                  <span>Open full console</span>
-                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
                 </Link>
               )}
             </div>
