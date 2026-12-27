@@ -447,6 +447,9 @@ async function handleSignInSocial(request: Request): Promise<NextResponse> {
       .update(codeVerifier)
       .digest("base64url");
     const nonce = crypto.randomBytes(24).toString("base64url");
+    // Supabase signInWithIdToken hashes the raw nonce with SHA-256 (hex)
+    // before comparing it to the ID token's `nonce` claim.
+    const hashedNonce = crypto.createHash("sha256").update(nonce).digest("hex");
     const statePayload = Buffer.from(
       JSON.stringify({ state, nextPath, rememberMe, codeVerifier, nonce }),
       "utf8"
@@ -464,7 +467,7 @@ async function handleSignInSocial(request: Request): Promise<NextResponse> {
     googleAuthUrl.searchParams.set("state", state);
     googleAuthUrl.searchParams.set("code_challenge", codeChallenge);
     googleAuthUrl.searchParams.set("code_challenge_method", "S256");
-    googleAuthUrl.searchParams.set("nonce", nonce);
+    googleAuthUrl.searchParams.set("nonce", hashedNonce);
 
     const res = NextResponse.json({
       url: googleAuthUrl.toString(),
