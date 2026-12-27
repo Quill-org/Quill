@@ -19,4 +19,5 @@ export const FOOTER_PUBLICATION_LINKS: NavLinkItem[] = [
   { label: "About Quill", href: "/about" },
   { label: "Editorial Standards", href: "/about#standards" },
   { label: "Contact", href: "/contact" },
+  { label: "Become a Writer", href: "/apply-writer" },
 ];

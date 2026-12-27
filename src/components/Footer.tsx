@@ -81,17 +81,9 @@ export function Footer() {
           </div>
         </div>
 
-        <div className="mt-12 pt-6 border-t border-[#E5E7EB] flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between text-[13px] text-[#6B7280]">
-          <div className="flex flex-col gap-1">
-            <p>&copy; {new Date().getFullYear()} Quill. All rights reserved.</p>
-            <p>Independent reporting, educational opportunities, and field guides.</p>
-          </div>
-          <Link
-            href="/apply-writer"
-            className="inline-flex items-center justify-center border border-[#111827] bg-[#111827] px-5 py-2.5 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#2563EB] hover:border-[#2563EB] transition-colors self-start sm:self-center shrink-0"
-          >
-            Become a Writer
-          </Link>
+        <div className="mt-12 pt-6 border-t border-[#E5E7EB] flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-[13px] text-[#6B7280]">
+          <p>&copy; {new Date().getFullYear()} Quill. All rights reserved.</p>
+          <p>Independent reporting, educational opportunities, and field guides.</p>
         </div>
       </div>
     </footer>
